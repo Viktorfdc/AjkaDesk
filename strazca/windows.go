@@ -625,6 +625,9 @@ func instalujSeba(subor string) error {
 		return err
 	}
 	d := priecinok()
+	if _, err := os.Stat(cesta(d, "rucny-navrat")); err == nil {
+		return errVrateny
+	}
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return err
 	}
@@ -640,7 +643,8 @@ func instalujSeba(subor string) error {
 		return err
 	}
 	ciel := cesta(d, "AjkaDesk-strazca.exe")
-	if !strings.EqualFold(ja, ciel) {
+	// Pri opakovaní už môže bežať novší, vtedy sa mení iba nastavenie.
+	if !strings.EqualFold(ja, ciel) && skusSpustit(ciel) != nil {
 		if err := kopiruj(ja, ciel); err != nil {
 			return err
 		}
@@ -666,9 +670,56 @@ func instalujSeba(subor string) error {
 	return nil
 }
 
+// navratNaRustDesk ručne vráti pôvodný RustDesk a strážcu vypne. Značka zabráni tomu, aby ho DesktopInfo hneď nainštaloval znova.
+func navratNaRustDesk() error {
+	d := priecinok()
+	odomkni, err := zamkni(cesta(d, "zamok"))
+	if err != nil {
+		return errors.New("strážca alebo technik práve pracuje, skús to o pár minút (treba byť správca)")
+	}
+	defer func() {
+		if odomkni != nil {
+			odomkni()
+		}
+	}()
+	var n Nastavenie
+	if err := nacitajJSON(cesta(d, "nastavenie.json"), &n); err != nil {
+		return err
+	}
+	st := &Stav{}
+	if err := nacitajJSON(cesta(d, "stav.json"), st); err != nil {
+		return err
+	}
+	p := &pocitac{n, d}
+	if p.RustDesk() != VypnutyRustDesk {
+		return errors.New("odložený RustDesk tu nie je, nič nemením")
+	}
+	if err := vratPristup(d); err != nil {
+		return err
+	}
+	s := &Strazca{p: p, dir: d, stav: st, uloz: func() error { return ulozJSON(cesta(d, "stav.json"), st) }}
+	st.Predosla = ""
+	if err := s.naPredoslu(); err != nil {
+		return err
+	}
+	if p.RustDesk() != NasRustDesk {
+		return errors.New("návrat sa nedokončil: " + st.Text)
+	}
+	if err := os.WriteFile(cesta(d, "rucny-navrat"), nil, 0o600); err != nil {
+		return err
+	}
+	odomkni()
+	odomkni = nil
+	return odinstalujSeba()
+}
+
 func odinstalujSeba() error {
 	if o, _, err := spusti(time.Minute, system32("schtasks.exe"), "/Delete", "/TN", uloha, "/F"); err != nil {
 		return fmt.Errorf("naplánovaná úloha: %s", o)
+	}
+	// Zapnutý prístup má pôvodné trvalé heslo odložené, bez služby by ho nemal kto vrátiť.
+	if err := vratPristup(priecinok()); err != nil {
+		return fmt.Errorf("pôvodné nastavenia prístupu: %w", err)
 	}
 	fmt.Println("ok, AjkaDesk ostáva nainštalovaný, aktualizovať sa už nebude")
 	return nil

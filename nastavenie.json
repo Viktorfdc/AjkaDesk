@@ -4,8 +4,7 @@
   "vyrobca": "FDC",
   "server": "fdcs2.ddns.net",
   "kluc_servera": "LhouFNe6LAl6bK5wgi30BFrfZx+BhmEb7PZBnUuSOxQ=",
-  "farba": "1F4A3F",
-  "farba_prvkov": "2F8069",
+  "farby": {"pozadie": "0F1B2D", "plocha": "1C2B42", "okraj": "2C4263", "zlata": "C9A84C", "tmava_zlata": "876A1E"},
   "zdrojovy_kod": "https://github.com/Viktorfdc/AjkaDesk",
   "cakat_dni": 3
 }

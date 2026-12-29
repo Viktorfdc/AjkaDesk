@@ -49,6 +49,9 @@ func beh(dir string) error {
 	if err := n.over(); err != nil {
 		return err
 	}
+	if err := zabezpecSluzbu(dir); err != nil {
+		zapis(dir, "služba prístupu: "+err.Error()) // aktualizácie na nej nestoja
+	}
 	st := &Stav{}
 	if err := nacitajJSON(cesta(dir, "stav.json"), st); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("stav.json: %w", err)
@@ -146,9 +149,12 @@ func zapis(dir, t string) {
 	fmt.Fprintf(f, "%s  %s\r\n", time.Now().Format("2006-01-02 15:04:05"), t)
 }
 
+// errVrateny: na počítači človek ručne vrátil RustDesk, inštalácia ho nesmie prepísať. Zruší to --povol-znova.
+var errVrateny = errors.New("na tomto počítači človek vrátil RustDesk")
+
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("AjkaDesk-strazca --instaluj nastavenie.json | --beh | --stav | --odinstaluj | --skuska")
+		fmt.Println("AjkaDesk-strazca --instaluj nastavenie.json | --beh | --stav | --navrat-rustdesk | --povol-znova | --odinstaluj | --skuska")
 		os.Exit(2)
 	}
 	var err error
@@ -162,6 +168,11 @@ func main() {
 	case "--beh":
 		x, _ := os.Executable()
 		err = beh(filepath.Dir(x))
+	case "--sluzba":
+		x, _ := os.Executable()
+		err = sluzbaBeh(filepath.Dir(x))
+	case "--stav-pristupu":
+		fmt.Println(stavPristupu(priecinok()))
 	case "--stav":
 		var st Stav
 		if err = nacitajJSON(cesta(priecinok(), "stav.json"), &st); err == nil {
@@ -174,6 +185,12 @@ func main() {
 		} else {
 			err = instalujSeba(os.Args[2])
 		}
+	case "--navrat-rustdesk":
+		err = navratNaRustDesk()
+	case "--povol-znova":
+		if err = os.Remove(cesta(priecinok(), "rucny-navrat")); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
 	case "--odinstaluj":
 		err = odinstalujSeba()
 	default:
@@ -181,6 +198,9 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "chyba:", err)
+		if errors.Is(err, errVrateny) {
+			os.Exit(3)
+		}
 		os.Exit(1)
 	}
 }

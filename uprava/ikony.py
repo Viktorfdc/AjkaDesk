@@ -1,6 +1,6 @@
 """Vyrobí ikony z obrázka Ajky. Tvár sa neupravuje, iba oreže do kruhu a zmenší.
 Písmeno A je iba v náhradnej ikone pri hodinách, program tam inak ukazuje icon.png.
-python3 ikony.py OBRAZOK VYSTUP FARBA"""
+python3 ikony.py OBRAZOK VYSTUP FARBA FARBA_PISMENA"""
 import base64, struct, sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -20,12 +20,12 @@ def kruh(obr, n):
     return o
 
 
-def pismeno(n, farba):
+def pismeno(n, farba, text):
     v = 8
     o = Image.new("RGBA", (n * v, n * v), (0, 0, 0, 0))
     d = ImageDraw.Draw(o)
     d.ellipse((0, 0, n * v - 1, n * v - 1), fill="#" + farba)
-    d.text((n * v / 2, n * v * 0.48), "A", font=ImageFont.truetype(PISMO, int(n * v * 0.72)), fill="white", anchor="mm")
+    d.text((n * v / 2, n * v * 0.48), "A", font=ImageFont.truetype(PISMO, int(n * v * 0.72)), fill="#" + text, anchor="mm")
     return o.resize((n, n), Image.LANCZOS)
 
 
@@ -43,11 +43,11 @@ def ico_bmp(cesta, o):
 
 
 def main():
-    obr, von, farba = Image.open(sys.argv[1]).convert("RGB"), Path(sys.argv[2]), sys.argv[3]
+    obr, von = Image.open(sys.argv[1]).convert("RGB"), Path(sys.argv[2])
     von.mkdir(parents=True, exist_ok=True)
     ico(von / "icon.ico", obr, [16, 20, 24, 32, 40, 48, 64, 96, 128, 256])
     # Ikona pri hodinách má v RustDesku jedinú veľkosť 32 px a Windows ju zmenší na 16 až 24, preto písmeno.
-    ico_bmp(von / "tray-icon.ico", pismeno(32, farba))
+    ico_bmp(von / "tray-icon.ico", pismeno(32, sys.argv[3], sys.argv[4]))
     kruh(obr, 500).save(von / "icon.png")
     for n in (32, 64, 128, 256):
         kruh(obr, n).save(von / ("%d.png" % n))

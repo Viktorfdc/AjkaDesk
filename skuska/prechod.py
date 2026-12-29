@@ -37,7 +37,7 @@ def cakaj(co, f, s=180):
     while time.time() < k:
         try:
             if f(): return print("  ✓", co, flush=True)
-        except (OSError, TypeError): pass
+        except (OSError, TypeError, IndexError, KeyError): pass
         time.sleep(3)
     raise SystemExit("⛔ nedočkal som sa: " + co)
 
@@ -79,6 +79,34 @@ hd = A.AjkaDesk(W / "hd", [(W / "v.pem").read_text()], lambda: [pc], lambda t, b
 hd.prikaz("skusobny", "SK-001")
 
 
+# ---------- prístup technikov: malý HelpDesk podľa ROZHRANIE-PRISTUP.md
+import hmac as _h
+hm = lambda k, x: _h.new(k, x if isinstance(x, bytes) else x.encode(), "sha256").digest()
+PK = hm(A.odvod(pc["kluc"]), "pristup-v1")
+PR = {"zapnuty": False, "odpoved": {}, "otazky": [], "udalosti": []}
+
+
+def aes(smer, iv, b, d=()):
+    return subprocess.run(["openssl", "enc", "-aes-256-cbc", *d, "-K", hm(PK, "enc|" + smer).hex(), "-iv", iv.hex()], input=b, capture_output=True, check=True).stdout
+
+
+def pristup(s):
+    b = s.rfile.read(int(s.headers["Content-Length"]))
+    cas, pod = s.headers["X-Fdc-Cas"], s.headers["X-Fdc-Podpis"]
+    if not PR["zapnuty"] or not _h.compare_digest(pod, hm(PK, "pristup|%s|%s|%s" % (pc["id"], cas, hashlib.sha256(b).hexdigest())).hex()) \
+            or not _h.compare_digest(b[-32:], hm(hm(PK, "mac|hore"), pc["id"].encode() + b[:-32])):
+        s.send_response(404); s.send_header("Content-Length", "0"); s.end_headers(); return
+    t = aes("hore", b[4:20], b[20:-32], ["-d"])
+    q = json.loads(t[4:4 + int.from_bytes(t[:4], "big")])
+    PR["otazky"].append(q); PR["udalosti"] += q["udalosti"]
+    j = json.dumps({"povol": None, "nastav": None, "zrus": [], "odpoj": False, "udalosti_ok": [u["id"] for u in q["udalosti"]], "dalsi_o": 2, **PR["odpoved"]}).encode()
+    iv = os.urandom(16)
+    o = b"FDC1" + iv + aes("dole", iv, len(j).to_bytes(4, "big") + j)
+    o += hm(hm(PK, "mac|dole"), pc["id"].encode() + o)
+    s.send_response(200); s.send_header("X-Fdc-Podpis", hm(PK, "pristup-odpoved|%s|%s" % (pod, hashlib.sha256(o).hexdigest())).hex())
+    s.send_header("Content-Length", str(len(o))); s.end_headers(); s.wfile.write(o)
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(s, *a): pass
     def do_GET(s):
@@ -87,6 +115,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if c:
             with open(c, "rb") as f: shutil.copyfileobj(f, s.wfile)
     def do_POST(s):
+        if s.path == "/ad?op=pristup": return pristup(s)
         k, t, p = hd.odpoved(s.headers.get("X-Fdc-Kto"), s.headers.get("X-Fdc-Cas"), s.headers.get("X-Fdc-Podpis"), s.rfile.read(int(s.headers["Content-Length"])))
         s.send_response(k); s.send_header("X-Fdc-Podpis", p); s.send_header("Content-Length", str(len(t))); s.end_headers(); s.wfile.write(t)
 
@@ -142,6 +171,8 @@ def snimky():
         print("  snímka", n, ps("Add-Type -A System.Windows.Forms,System.Drawing; $r=[Windows.Forms.SystemInformation]::VirtualScreen; $b=New-Object Drawing.Bitmap $r.Width,$r.Height; "
               "[Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size); $b.Save('%s')" % (v / (n + ".png"))), flush=True)
     ps("Set-DisplayResolution -Width 1920 -Height 1080 -Force")
+    # Všetky ikony pri hodinách naraz, nie schované pod šípkou.
+    ps("Set-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer EnableAutoTray 0; Stop-Process -Name explorer -Force"); time.sleep(10)
     # Jazyk okna je v nastaveniach používateľa.
     c = Path(os.environ["APPDATA"]) / "AjkaDesk/config"; c.mkdir(parents=True, exist_ok=True)
     run("taskkill", "/F", "/IM", "AjkaDesk.exe", ok=False)
@@ -205,6 +236,91 @@ try:
     tvrd("vypnutú službu sám nezapne", beh()["vysledok"] == "vypnuta" and not bezi("AjkaDesk"))
     hd.prikaz("zapni", "SK-001")
     beh(ok=False); cakaj("AjkaDesk znova beží aj po zmazaní služby", lambda: bezi("AjkaDesk")); rovnake(v1)
+
+    print("10. prístup technikov", flush=True)
+    SL = "FDC AjkaDesk pristup"
+    posl = lambda: PR["otazky"][-1]
+    stav = lambda p, x: posl()["pristup"] == p and posl()["stav"] == x
+    volba = lambda m: (re.findall(r"(?m)^%s\s*=\s*(.*)$" % m, toml("AjkaDesk", "2")) or [""])[0].strip("'\"")
+    heslo = lambda: (re.findall(r"(?m)^password\s*=\s*(.*)$", toml("AjkaDesk")) or [""])[0].strip("'\"")
+    tvrd("služba prístupu beží a nič nezmenila", bezi(SL) and heslo() == PWD and not volba("approve-mode"))
+    # Priame spojenie iba na skúšku, aby sa dalo pripojiť z toho istého počítača.
+    exe("AjkaDesk", "--option", "direct-server", "Y"); exe("AjkaDesk", "--option", "direct-access-port", "21200"); time.sleep(5)
+    klienti = []
+    def klient(h):
+        klienti.append(subprocess.Popen([str(PF / "AjkaDesk/AjkaDesk.exe"), "--connect", "127.0.0.1:21200", "--password", h]))
+    def nastav(p, h, s=120): PR["odpoved"] = {"povol": True, "nastav": {"pristup": p, "heslo": h, "plati_s": s}}
+    PR["zapnuty"] = True; PR["odpoved"] = {"povol": True}
+    run("sc", "stop", SL); cakaj("služba prístupu stojí", lambda: "STOPPED" in run("sc", "query", SL)); run("sc", "start", SL)
+    cakaj("prístup zapnutý, trvalé heslo neplatí", lambda: posl()["povoleny"] and posl()["heslo"] == "ziadne" and heslo() == "" and volba("approve-mode") == "password" and bezi("AjkaDesk"))
+    J1, J2, J3 = ("Jednorazove%dHesloNaSkusku" % i for i in (1, 2, 3))
+    nastav("p1", J1, 20); cakaj("heslo je nastavené", lambda: stav("p1", "nastavene") and heslo())
+    cakaj("bez pripojenia vypršalo", lambda: stav("p1", "vyprsane") and heslo() == "", 40)
+    nastav("p2", J2); cakaj("druhé heslo", lambda: stav("p2", "nastavene"))
+    klient(J1); time.sleep(20)
+    tvrd("staré heslo nepustí", stav("p2", "nastavene") and not PR["udalosti"])
+    run("taskkill", "/F", "/T", "/PID", klienti[-1].pid, ok=False)
+    klient(J2)
+    cakaj("technik je pripojený a heslo zrušené", lambda: stav("p2", "pripojene") and heslo() == "", 60)
+    time.sleep(40); tvrd("spojenie trvá aj po zrušení hesla", stav("p2", "pripojene") and [u["druh"] for u in PR["udalosti"]] == ["zaciatok"])
+    PR["odpoved"] = {"odpoj": True}
+    cakaj("odpojenie", lambda: stav("p2", "zrusene"), 90); PR["odpoved"] = {}
+    cakaj("AjkaDesk po odpojení beží", lambda: bezi("AjkaDesk")); run("taskkill", "/F", "/PID", klienti[-1].pid, ok=False)
+    tvrd("koniec spojenia je v zázname", [u["druh"] for u in PR["udalosti"]] == ["zaciatok", "koniec"])
+    nastav("p3", J3); cakaj("tretie heslo", lambda: stav("p3", "nastavene"))
+    PR["odpoved"] = {}
+    # Tvrdý pád strážcu s platným heslom.
+    run("powershell", "-NoProfile", "-Command", "Stop-Process -Force -Id (Get-CimInstance Win32_Service -Filter \"Name='%s'\").ProcessId" % SL)
+    cakaj("po páde služba zvyšné heslo zrušila", lambda: stav("p3", "vyprsane") and heslo() == "", 60)
+    PR["odpoved"] = {"povol": False}
+    cakaj("vypnutie vrátilo pôvodné nastavenia", lambda: not posl()["povoleny"] and heslo() == PWD and not volba("approve-mode") and not volba("api-server"))
+    cakaj("AjkaDesk beží", lambda: bezi("AjkaDesk") and hodnota(toml("AjkaDesk"), "key_confirmed") == "true"); rovnake(v1)
+    vsetko = b"".join(p.read_bytes() for p in list(DIR.glob("*.txt")) + list(DIR.glob("*.json")))
+    tvrd("heslo nie je v zázname ani v súboroch strážcu", not any(x.encode() in vsetko for x in (J1, J2, J3)))
+
+    print("11. trvalé heslo samo nezmizne ani pri TeamVieweri", flush=True)
+    w = W / "tv.exe"; shutil.copy(strazca, w)
+    run("sc", "create", "TeamViewer", "binPath=", '"%s" --sluzba' % w); shutil.copy(DIR / "nastavenie.json", W / "nastavenie.json"); run("sc", "start", "TeamViewer")
+    tvrd("náhradná služba beží", bezi("TeamViewer"))
+    beh(); tvrd("bez zapnutého prístupu heslo ostalo", heslo() == PWD)
+    run("sc", "stop", "TeamViewer", ok=False); run("sc", "delete", "TeamViewer", ok=False)
+
+    print("12. súhlas na obrazovke", flush=True)
+    PR["odpoved"] = {"povol": True}; cakaj("prístup zapnutý", lambda: posl()["povoleny"] and posl()["heslo"] == "ziadne")
+    PR["odpoved"]["nastav"] = {"pristup": "p4", "heslo": J1, "plati_s": 60, "suhlas": "Skúšobný technik"}
+    time.sleep(12); tvrd("kým nikto neodpovie, heslo nie je", heslo() == "")
+    cakaj("bez odpovede sa nepripojí", lambda: stav("p4", "chyba") and heslo() == "", 90); print("  dôvod:", posl()["text"], flush=True)
+    PR["odpoved"]["nastav"] = {"pristup": "p5", "heslo": J2, "plati_s": 60, "suhlas": "Skúšobný technik"}
+    print("  ťuknutie na Áno:", run("powershell", "-NoProfile", "-Command", """
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public class O { [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); }
+'@
+for ($i=0; $i -lt 30; $i++) { $h=[O]::FindWindow('#32770', 'AjkaDesk: ' + 'vzdialen' + [char]0xE9 + ' pripojenie'); if ($h -ne 0) { [O]::PostMessage($h, 0x111, [IntPtr]6, [IntPtr]0); break }; Start-Sleep 1 }; $i""", ok=False), flush=True)
+    cakaj("odpoveď prišla", lambda: posl()["pristup"] == "p5" and posl()["stav"] in ("nastavene", "chyba"), 90)
+    print("  výsledok po ťuknutí:", posl()["stav"], posl()["text"], flush=True)
+    PR["odpoved"] = {"povol": False}
+    cakaj("prístup vypnutý", lambda: not posl()["povoleny"] and heslo() == PWD); PR["odpoved"] = {}
+
+    print("13. nový kľúč počítača", flush=True)
+    pc["kluc"] = "08" * 32; PK = hm(A.odvod(pc["kluc"]), "pristup-v1"); n = len(PR["otazky"]); s0 = (DIR / "stav.json").read_bytes()
+    time.sleep(8); tvrd("so starým kľúčom sa neprihlási", len(PR["otazky"]) <= n + 1); n = len(PR["otazky"])
+    (W / "n.json").write_text(json.dumps({"helpdesk": "http://127.0.0.1:17462", "id": pc["id"], "kluc": A.odvod(pc["kluc"]).hex(), "server": "127.0.0.1"}))
+    tvrd("opakovaná inštalácia pri bežiacej službe", run(strazca, "--instaluj", W / "n.json") == "ok" and (DIR / "stav.json").read_bytes() == s0)
+    cakaj("služba si nový kľúč prevzala sama", lambda: len(PR["otazky"]) > n)
+    tvrd("strážca funguje a prechod sa neopakoval", beh()["vysledok"] == "ok"); rovnake(v1)
+
+    print("14. ručný návrat na RustDesk", flush=True)
+    S = DIR / "AjkaDesk-strazca.exe"
+    print("  ", run(S, "--navrat-rustdesk"))
+    cakaj("RustDesk beží s pôvodným ID aj heslom", lambda: bezi("RustDesk") and exe("RustDesk", "--get-id") == ID and hodnota(toml("RustDesk"), "password") == PWD)
+    tvrd("AjkaDesk nebeží a ikona je späť", not bezi("AjkaDesk") and (PLOCHA / "RustDesk.lnk").exists() and not (PLOCHA / "AjkaDesk.lnk").exists())
+    tvrd("strážca je vypnutý", "FDC AjkaDesk strazca" not in run("schtasks", "/Query", "/TN", "FDC AjkaDesk strazca", ok=False) and not bezi(SL))
+    tvrd("DesktopInfo ho nenainštaluje znova", subprocess.run([str(strazca), "--instaluj", str(W / "n.json")], capture_output=True).returncode == 3)
+    run(S, "--povol-znova"); tvrd("po povolení áno", run(strazca, "--instaluj", W / "n.json") == "ok")
+    hd.kv("navrat_z", "")
+    tvrd("prechod prejde znova", beh()["vysledok"] == "aktualizovane"); rovnake(v1)
     print("✅ všetko prešlo", flush=True)
     try:
         snimky()

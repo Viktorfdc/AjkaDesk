@@ -93,7 +93,9 @@ CREATE TABLE IF NOT EXISTS vydane(verzia TEXT, id TEXT, kedy REAL, vysledok TEXT
 
 class AjkaDesk:
     """posli(text, tlacidla) pošle správu do FDC - HelpDesk, tlačidlá sú [(nápis, príkaz)], príkaz sa vráti do prikaz().
-    pocitace() vráti [{"id","kod","nazov","kluc","server":bool}] aktívnych počítačov."""
+    pocitace() vráti [{"id","kod","nazov","kluc","server":bool,"zakaz":bool,"kluc_stary"}] aktívnych počítačov.
+    kluc_stary platí pri výmene kľúča, kým sa počítač raz neozve novým.
+    server: AjkaDesk dostane až po prikaz("server", KÓD). zakaz: firma s aktualizáciami nesúhlasila, nedostane ho nikdy."""
 
     def __init__(self, dir, kluce, pocitace, posli, teraz=lambda: dt.datetime.now().timestamp()):
         self.dir, self.pocitace, self._posli, self.teraz = Path(dir), pocitace, posli, teraz
@@ -190,9 +192,15 @@ class AjkaDesk:
         p = next((x for x in self.pocitace() if x["id"] == kto), None)
         if not p or not re.fullmatch(r"\d{10}", cas or "") or len(telo) > 20000:
             return 404, b"", ""
-        k = odvod(p["kluc"])
-        if not hmac.compare_digest(mac(k, "plan|%s|%s|%s" % (kto, cas, hashlib.sha256(telo).hexdigest())), podpis or ""):
+        for kluc in filter(None, (p["kluc"], p.get("kluc_stary"))):
+            k = odvod(kluc)
+            if hmac.compare_digest(mac(k, "plan|%s|%s|%s" % (kto, cas, hashlib.sha256(telo).hexdigest())), podpis or ""):
+                break
+        else:
             return 404, b"", ""
+        znacka = hashlib.sha256(odvod(p["kluc"])).hexdigest()
+        if kluc != p["kluc"] and self.kv("kluc:" + kto) == znacka:
+            return 404, b"", ""        # nový kľúč už počítač použil, starý neplatí
         if abs(self.teraz() - int(cas)) > 48 * 3600:
             return 403, b"", ""
         try:
@@ -203,6 +211,8 @@ class AjkaDesk:
             s = self.q("SELECT cas FROM pc WHERE id=?", kto).fetchone()
             if s and int(cas) < s["cas"]:
                 return 403, b"", ""        # zopakovaná stará správa
+            if kluc == p["kluc"] and self.kv("kluc:" + kto) != znacka:
+                self.kv("kluc:" + kto, znacka)
             von = json.dumps(self.plan(p, h, int(cas))).encode()
         return 200, von, mac(k, "odpoved|%s|%s" % (podpis, hashlib.sha256(von).hexdigest()))
 
@@ -242,18 +252,22 @@ class AjkaDesk:
         return n
 
     def na_rade(self, r, id):
-        return r["stav"] == "hotova" or id in self.kruh(r)
+        p = next((x for x in self.pocitace() if x["id"] == id), None)
+        return bool(p) and self.smie(p) and (r["stav"] == "hotova" or id in self.kruh(r))
+
+    def smie(self, p):
+        return not p.get("zakaz") and (not p["server"] or bool(self.kv("server:" + p["id"])))
 
     def kruh(self, r):
-        """Komu verzia patrí v dnešnom kruhu. Servery idú až v poslednom, poradie je pri každej verzii iné."""
+        """Komu verzia patrí v dnešnom kruhu. Servery idú až v poslednom a iba povolené po jednom, poradie je pri každej verzii iné."""
         s, zname = self.kv("skusobny"), {x["id"] for x in self.q("SELECT id FROM pc WHERE (rustdesk<>'cudzi' OR verzia<>'') AND (vysledok<>'vypnuta' OR id IN (SELECT substr(k,7) FROM kv WHERE k LIKE 'zapni:%' AND v<>''))")}
         if r["kruh"] == 0:
-            return {s} if s else set()
-        vs = [p for p in self.pocitace() if p["id"] in zname]
+            return {p["id"] for p in self.pocitace() if p["id"] == s and self.smie(p)}
+        vs = [p for p in self.pocitace() if p["id"] in zname and self.smie(p)]
         if r["kruh"] >= 3:
             return {p["id"] for p in vs}
         z = sorted((p["id"] for p in vs if not p["server"] and p["id"] != s), key=lambda i: hashlib.sha256((r["verzia"] + i).encode()).digest())
-        return ({s} if s else set()) | set(z[:3 if r["kruh"] == 1 else max(3, -(-len(z) // 10))])
+        return {p["id"] for p in vs if p["id"] == s} | set(z[:3 if r["kruh"] == 1 else max(3, -(-len(z) // 10))])
 
     def zlyhalo(self, r, p, text):
         n = self.q("SELECT count(*) n FROM vydane WHERE verzia=? AND vysledok='zle'", r["verzia"]).fetchone()["n"]
@@ -320,8 +334,18 @@ class AjkaDesk:
                     return self.posli("Taký počítač nepoznám.", [])
                 if p["server"]:
                     return self.posli("Server na skúšku nie je vhodný, vyber bežný počítač.", [])
+                if p.get("zakaz"):
+                    return self.posli("Táto firma s aktualizáciami nesúhlasila, vyber iný počítač.", [])
                 self.kv("skusobny", p["id"])
                 return self.posli("🧪 Nové verzie AjkaDesku dostane prvý %s · %s." % (p["kod"], p["nazov"]), [])
+            if co in ("server", "server-nie"):
+                p = next((x for x in self.pocitace() if a and x["kod"].lower() == a[0].lower()), None)
+                if not p or not p["server"]:
+                    return self.posli("Taký server nepoznám.", [])
+                if p.get("zakaz"):
+                    return self.posli("Táto firma s aktualizáciami nesúhlasila, AjkaDesk tam nepôjde.", [])
+                self.kv("server:" + p["id"], "1" if co == "server" else "")
+                return self.posli(("🖥 %s · %s: AjkaDesk dostane, až keď ho majú všetky ostatné počítače." if co == "server" else "🖥 %s · %s: nové verzie AjkaDesku už nedostane.") % (p["kod"], p["nazov"]), [])
             if not r:
                 return self.posli("Zatiaľ nemám žiadnu verziu AjkaDesku.", [])
             v = r["verzia"]

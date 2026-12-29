@@ -70,6 +70,24 @@ class Skuska(unittest.TestCase):
                         self.pytaj(p, dict(h, verzia=v, vysledok="aktualizovane"))
             self.a.tik()
 
+    def povol_servery(self):
+        for p in self.pc:
+            if p["server"]: self.a.prikaz("server", p["kod"])
+
+    def test_server_a_zakaz(self):
+        self.a.kv("zakaznici", "ano")
+        for p in self.pc[2:5]: p["zakaz"] = True
+        self.a.prikaz("skusobny", "K-003")
+        self.assertEqual(self.a.kv("skusobny"), "")
+        self.a.prikaz("skusobny", "K-001")
+        self.a.prikaz("server", "K-009")
+        self.a.prikaz("server", "K-001")
+        self.vydaj("1.5.5-1")
+        self.hodina(24 * 9)
+        self.assertEqual(self.a.aktualna()["stav"], "hotova")
+        self.hodina(5)
+        self.assertEqual({p["kod"] for p in self.pc if p["id"] not in self.ma}, {"K-002", "K-003", "K-004", "K-019", "K-029", "K-039", "K-049", "K-059"})
+
     def pocet(self, v):
         return sum(x == v for x in self.ma.values())
 
@@ -82,6 +100,7 @@ class Skuska(unittest.TestCase):
         self.assertEqual(self.pocet("1.5.5-1"), 1)          # bez súhlasu ďalej nejde
         self.assertEqual(sum("zákazníkov" in t for t, _ in self.von), 1)
         self.a.prikaz("povol")
+        self.povol_servery()
         self.hodina(2)
         self.assertEqual(self.pocet("1.5.5-1"), 4)
         self.hodina(25)
@@ -183,6 +202,7 @@ class Skuska(unittest.TestCase):
         self.hodina(1)
         r = self.a.q("SELECT * FROM verzie").fetchone()
         self.vyp = {p["id"] for p in self.pc[40:]} - self.a.kruh(dict(r, kruh=2))
+        self.povol_servery()
         self.hodina(24 * 11)
         self.assertEqual(self.a.aktualna()["stav"], "hotova")
         self.assertIn("po zapnutí", self.von[-1][0])
@@ -218,6 +238,15 @@ class Skuska(unittest.TestCase):
         self.pytaj(p, {})
         self.t -= 100
         self.assertEqual(self.pytaj(p, {}), 403)
+
+    def test_vymena_kluca(self):
+        stary = dict(self.pc[0])
+        self.assertIsInstance(self.pytaj(stary, {}), dict)
+        self.pc[0].update(kluc="ab" * 32, kluc_stary=stary["kluc"])
+        self.t += 1
+        self.assertIsInstance(self.pytaj(stary, {}), dict)
+        self.assertIsInstance(self.pytaj(self.pc[0], {}), dict)
+        self.assertEqual(self.pytaj(stary, {}), 404)
 
     def test_strazi(self):
         self.a.strazi("1.6.0", self.t - 5 * 86400)

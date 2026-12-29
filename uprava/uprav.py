@@ -50,15 +50,43 @@ def uprav(koren, n):
     zamen(koren, d, "launchUrl(Uri.parse('https://rustdesk.com'));", "launchUrl(Uri.parse('%s'));" % n["zdrojovy_kod"])
     zamen(koren, "src/lang/sk.rs", '"Poháňané aplikáciou RustDesk"', '"Vychádza z RustDesk (AGPL), zdrojový kód"')
     zamen(koren, "src/lang/en.rs", '("powered_by_me", "Powered by RustDesk")', '("powered_by_me", "Based on RustDesk (AGPL), source code")')
-    f = n["farba_prvkov"].upper()
-    if not re.fullmatch(r"[0-9A-F]{6}", f) or not re.fullmatch(r"[0-9A-Fa-f]{6}", n["farba"]):
-        raise Nesedi("nastavenie.json: zlá farba")
+    f = n["farby"]
+    if sorted(f) != ["okraj", "plocha", "pozadie", "tmava_zlata", "zlata"] or not all(re.fullmatch(r"[0-9A-F]{6}", x) for x in f.values()):
+        raise Nesedi("nastavenie.json: zlé farby")
+    c = {k: "Color(0xFF%s)" % v for k, v in f.items()}
     for s in ("accent = Color(0xFF0071FF)", "accent50 = Color(0x770071FF)", "accent80 = Color(0xAA0071FF)", "idColor = Color(0xFF00B6F0)", "button = Color(0xFF2C8CFF)"):
-        zamen(koren, d, s, re.sub(r"0x(..).{6}", lambda m: "0x" + m[1] + f, s))
-    zamen(koren, d, "return Color(0xFF2C8CFF);", "return Color(0xFF%s);" % f)
+        zamen(koren, d, s, re.sub(r"0x(..).{6}", lambda m: "0x" + m[1] + f["zlata"], s))
+    zamen(koren, d, "return Color(0xFF2C8CFF);", "return %s;" % c["zlata"])
+    zamen(koren, "flutter/lib/desktop/pages/desktop_setting_page.dart", "Color(0xFF2c8cff)", c["tmava_zlata"])
+    # Tmavý vzhľad je tmavomodrý a je základ, svetlý ostáva tomu, kto si ho sám zvolil.
+    zamen(koren, d, "        return ThemeMode.dark;\n      default:\n        return ThemeMode.system;", "        return ThemeMode.dark;\n      default:\n        return ThemeMode.dark;")
+    zamen(koren, d, "Color(0xFF18191E)", c["pozadie"], 2)
+    zamen(koren, d, "Color(0xFF24252B)", c["plocha"], 5)
+    zamen(koren, d, "Color(0xFF121212)", c["plocha"])
+    zamen(koren, d, "Color(0xFF3F3F3F)", c["okraj"])
+    zamen(koren, d, "    hoverColor: Color.fromARGB(255, 45, 46, 53),", "    hoverColor: %s,\n    canvasColor: %s," % (c["okraj"], c["plocha"]))
+    zamen(koren, d, "      primary: Colors.blue,\n", "      primary: accent,\n      onPrimary: %s,\n      surface: %s,\n" % (c["pozadie"], c["plocha"]))
+    zamen(koren, d, "        primary: Colors.blue, secondary: accent,", "        primary: %s, onSecondary: %s, secondary: accent," % (c["pozadie"], c["pozadie"]))
+    # Na zlatej je text tmavý, na tmavozlatej biely.
+    zamen(koren, d, "        backgroundColor: MyTheme.accent,\n        foregroundColor: Colors.white,", "        backgroundColor: MyTheme.accent,\n        foregroundColor: %s," % c["pozadie"])
+    zamen(koren, d, "        backgroundColor: MyTheme.accent,\n        shape:", "        backgroundColor: MyTheme.accent,\n        foregroundColor: %s,\n        shape:" % c["pozadie"])
+    zamen(koren, "flutter/lib/desktop/widgets/button.dart", ": Colors.white)", ": const %s)" % c["pozadie"], 2)
+    p = "flutter/lib/desktop/pages/"
+    zamen(koren, p + "server_page.dart", " color: MyTheme.accent,", " color: const %s," % c["tmava_zlata"], 5)
+    zamen(koren, p + "server_page.dart", "MyTheme.accent : MyTheme.accent.withOpacity(0.6)", "const %s : const %s.withOpacity(0.6)" % (c["tmava_zlata"], c["tmava_zlata"]))
+    zamen(koren, p + "server_page.dart", "Color(0xff00bfe1)", c["okraj"])
+    zamen(koren, p + "server_page.dart", "Color(0xff0071ff)", c["plocha"])
+    zamen(koren, p + "desktop_home_page.dart", "Color.fromARGB(255, 226, 66, 188)", c["tmava_zlata"])
+    zamen(koren, p + "desktop_home_page.dart", "Color.fromARGB(255, 244, 114, 124)", c["tmava_zlata"])
+    zamen(koren, p + "file_manager_page.dart", "olor: MyTheme.accent,", "olor: const %s," % c["tmava_zlata"], 4)
+    zamen(koren, p + "file_manager_page.dart", "MyTheme.accent80", "const %s" % c["tmava_zlata"], 4)
+    zamen(koren, p + "file_manager_page.dart", ": MyTheme.accent,", ": const %s," % c["tmava_zlata"], 2)
+    zamen(koren, p + "file_manager_page.dart", "MyTheme.button", "const %s" % c["tmava_zlata"], 2)
+    zamen(koren, "flutter/lib/common/widgets/chat_page.dart", "isOwnMessage ? MyTheme.accent :", "isOwnMessage ? const %s :" % c["tmava_zlata"])
+    zamen(koren, "flutter/lib/desktop/widgets/remote_toolbar.dart", "Color blueColor = MyTheme.button;", "Color blueColor = %s;" % c["tmava_zlata"])
+    zamen(koren, "flutter/lib/desktop/widgets/remote_toolbar.dart", "Color hoverBlueColor = MyTheme.accent;", "Color hoverBlueColor = %s;" % c["okraj"])
+    zamen(koren, "flutter/lib/desktop/widgets/tabbar_widget.dart", "dividerColor: Color.fromARGB(255, 64, 64, 64)", "dividerColor: %s" % c["okraj"])
     zamen(koren, d, "  return Image.asset('assets/icon.png',\n", "  return Image.asset('assets/icon.png',\n      filterQuality: FilterQuality.medium,\n")
-    zamen(koren, "flutter/lib/desktop/pages/desktop_setting_page.dart", "Color(0xFF2c8cff)", "Color(0xFF%s)" % f)
-    zamen(koren, "flutter/lib/desktop/pages/server_page.dart", "Color(0xff0071ff)", "Color(0xff%s)" % f.lower())
     zamen(koren, "flutter/lib/desktop/widgets/tabbar_widget.dart", '"RustDesk",', '"%s",' % nazov)
     # Údaje v súboroch Windows. Autorské práva pôvodného autora sa nemenia.
     rc = "flutter/windows/runner/Runner.rc"
@@ -71,7 +99,7 @@ def uprav(koren, n):
         zamen(koren, c, 'FileDescription = "RustDesk Remote Desktop"', 'FileDescription = "%s"' % nazov)
     # Obrázky
     ik = koren / "ajkadesk-ikony"
-    subprocess.run([sys.executable, str(TU / "ikony.py"), str(TU / "obrazky/ajka.jpg"), str(ik), n["farba"]], check=True)
+    subprocess.run([sys.executable, str(TU / "ikony.py"), str(TU / "obrazky/ajka.jpg"), str(ik), f["zlata"], f["pozadie"]], check=True)
     for z, kam in {"icon.ico": ("res/icon.ico", "flutter/windows/runner/resources/app_icon.ico"), "tray-icon.ico": ("res/tray-icon.ico",),
                    "32.png": ("res/32x32.png",), "64.png": ("res/64x64.png",), "128.png": ("res/128x128.png",), "256.png": ("res/128x128@2x.png",)}.items():
         for k in kam:

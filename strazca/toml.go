@@ -35,3 +35,46 @@ func bezPotvrdenia(t string) string {
 	}
 	return t[:i+len("[keys_confirmed]")] + regexp.MustCompile(`(?m)=\s*true`).ReplaceAllString(z[:koniec], "= false") + z[koniec:]
 }
+
+// surovy vráti zápis hodnoty presne tak, ako je v súbore, aby sa dal neskôr vrátiť. Bez sekcie hľadá pred prvou z nich.
+func surovy(t, sekcia, meno string) string {
+	v, _ := riadokToml(t, sekcia, meno, nil)
+	return v
+}
+
+// zmenRiadok nastaví alebo pri prázdnej hodnote zruší jeden riadok. Ostatný obsah nemení.
+func zmenRiadok(t, sekcia, meno, surova string) string {
+	_, n := riadokToml(t, sekcia, meno, &surova)
+	return n
+}
+
+func riadokToml(t, sekcia, meno string, nova *string) (stara, vysledok string) {
+	var von []string
+	teraz, vlozene := "", false
+	vloz := func() {
+		if nova != nil && !vlozene && teraz == sekcia && *nova != "" {
+			k := len(von)
+			for k > 0 && strings.TrimSpace(von[k-1]) == "" {
+				k--
+			}
+			von = append(von[:k], append([]string{meno + " = " + *nova}, von[k:]...)...)
+		}
+		vlozene = vlozene || teraz == sekcia
+	}
+	for _, r := range strings.Split(t, "\n") {
+		x := strings.TrimSpace(r)
+		if strings.HasPrefix(x, "[") && strings.HasSuffix(x, "]") {
+			vloz()
+			teraz = strings.Trim(x, "[] ")
+		} else if i := strings.Index(x, "="); i > 0 && teraz == sekcia && strings.Trim(strings.TrimSpace(x[:i]), `"'`) == meno {
+			stara = strings.TrimSpace(x[i+1:])
+			continue
+		}
+		von = append(von, r)
+	}
+	vloz()
+	if nova != nil && !vlozene && *nova != "" {
+		von = append(von, "["+sekcia+"]", meno+" = "+*nova, "")
+	}
+	return stara, strings.Join(von, "\n")
+}
