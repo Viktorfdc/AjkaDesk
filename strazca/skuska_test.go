@@ -470,3 +470,20 @@ func TestToml(t *testing.T) {
 		}
 	}
 }
+
+func TestPovolZnova(t *testing.T) {
+	d := t.TempDir()
+	if err := povolZnova(d); err != nil {
+		t.Fatal(err)
+	}
+	ulozJSON(cesta(d, "stav.json"), &Stav{Zakazane: map[string]bool{"1.5.5-1": true}, Najvyssia: "1.5.5-1"})
+	os.WriteFile(cesta(d, "rucny-navrat"), nil, 0o600)
+	if err := povolZnova(d); err != nil {
+		t.Fatal(err)
+	}
+	st := &Stav{}
+	nacitajJSON(cesta(d, "stav.json"), st)
+	if _, err := os.Stat(cesta(d, "rucny-navrat")); err == nil || len(st.Zakazane) != 0 || st.Najvyssia != "1.5.5-1" {
+		t.Fatal("zákaz sa mal zrušiť a ostatný stav ostať")
+	}
+}

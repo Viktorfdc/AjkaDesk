@@ -188,11 +188,11 @@ func main() {
 	case "--navrat-rustdesk":
 		err = navratNaRustDesk()
 	case "--povol-znova":
-		if err = os.Remove(cesta(priecinok(), "rucny-navrat")); errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
+		err = povolZnova(priecinok())
 	case "--odinstaluj":
-		err = odinstalujSeba()
+		if err = odinstalujSeba(); err == nil {
+			fmt.Println("ok, AjkaDesk ostáva nainštalovaný, aktualizovať sa už nebude")
+		}
 	default:
 		err = errors.New("neznámy príkaz")
 	}
@@ -203,4 +203,21 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+// povolZnova zruší ručný návrat: DesktopInfo smie strážcu znova nainštalovať a vrátená verzia sa smie skúsiť znova.
+func povolZnova(d string) error {
+	st := &Stav{}
+	if err := nacitajJSON(cesta(d, "stav.json"), st); err == nil {
+		st.Zakazane = nil
+		if err := ulozJSON(cesta(d, "stav.json"), st); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(cesta(d, "rucny-navrat")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }

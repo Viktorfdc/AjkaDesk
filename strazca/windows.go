@@ -710,7 +710,11 @@ func navratNaRustDesk() error {
 	}
 	odomkni()
 	odomkni = nil
-	return odinstalujSeba()
+	if err := odinstalujSeba(); err != nil {
+		return err
+	}
+	fmt.Println("ok, RustDesk je späť a AjkaDesk sa sem sám nevráti")
+	return nil
 }
 
 func odinstalujSeba() error {
@@ -721,6 +725,5 @@ func odinstalujSeba() error {
 	if err := vratPristup(priecinok()); err != nil {
 		return fmt.Errorf("pôvodné nastavenia prístupu: %w", err)
 	}
-	fmt.Println("ok, AjkaDesk ostáva nainštalovaný, aktualizovať sa už nebude")
 	return nil
 }

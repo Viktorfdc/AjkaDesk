@@ -319,8 +319,8 @@ for ($i=0; $i -lt 30; $i++) { $h=[O]::FindWindow('#32770', 'AjkaDesk: ' + 'vzdia
     tvrd("strážca je vypnutý", "FDC AjkaDesk strazca" not in run("schtasks", "/Query", "/TN", "FDC AjkaDesk strazca", ok=False) and not bezi(SL))
     tvrd("DesktopInfo ho nenainštaluje znova", subprocess.run([str(strazca), "--instaluj", str(W / "n.json")], capture_output=True).returncode == 3)
     run(S, "--povol-znova"); tvrd("po povolení áno", run(strazca, "--instaluj", W / "n.json") == "ok")
-    hd.kv("navrat_z", "")
-    tvrd("prechod prejde znova", beh()["vysledok"] == "aktualizovane"); rovnake(v1)
+    hd.kv("navrat_z", ""); hd.q("UPDATE verzie SET stav='ide' WHERE verzia=?", v2); hd.q("UPDATE verzie SET stav='nahradena' WHERE verzia<>?", v2)
+    tvrd("prechod prejde znova", beh()["vysledok"] == "aktualizovane"); rovnake(v2)
     print("✅ všetko prešlo", flush=True)
     try:
         snimky()
