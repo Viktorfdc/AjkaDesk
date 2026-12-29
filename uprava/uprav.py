@@ -15,6 +15,8 @@ class Nesedi(Exception):
 def zamen(koren, subor, stare, nove, krat=1):
     c = koren / subor
     t = c.read_bytes().decode("utf-8")
+    if "\r\n" in t:                          # git na Windowse dáva konce riadkov CRLF, necháme ich tak
+        stare, nove = stare.replace("\n", "\r\n"), nove.replace("\n", "\r\n")
     if t.count(stare) != krat:
         raise Nesedi("%s: čakám %d×, našiel som %d×: %s" % (subor, krat, t.count(stare), stare[:90]))
     c.write_bytes(t.replace(stare, nove).encode("utf-8"))

@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 VYREZ = (70, 0, 570, 500)       # tvár v obrázku 640 x 640
-PISMO = "DejaVuSans-Bold.ttf"
+PISMO = str(Path(__file__).parent / "pismo/DejaVuSans-Bold.ttf")   # vlastná kópia, na Windowse nie je
 PISMENO_DO = 24
 
 
