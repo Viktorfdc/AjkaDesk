@@ -1,6 +1,6 @@
 # AjkaDesk: rozhranie pre DesktopInfo a HelpDesk
 
-Prístup technikov (`POST /ad?op=pristup`) je zvlášť, strážca ho bez `"povol": true` nezapne a nič nemení.
+Prístup technikov (`POST /ad?op=pristup`) vo vydaní nie je: strážca službu nevytvorí a pokyn neprijme. Je iba v zostave so značkou `pristup`.
 
 Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslených údajoch. Prechod, aktualizácia a návrat prešli na dočasnom Windowse na GitHube. Na skutočnom počítači ani na FDCS2 zatiaľ nebežali. SHA-256 príde s prvým podpísaným vydaním.
 

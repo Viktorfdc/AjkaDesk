@@ -49,7 +49,11 @@ func beh(dir string) error {
 	if err := n.over(); err != nil {
 		return err
 	}
-	if err := zabezpecSluzbu(dir); err != nil {
+	sluzbaPristupu := vratPristup // vydanie bez prístupu technikov zruší aj službu, ktorá by ostala zo skoršej skúšky
+	if pristupTechnikov {
+		sluzbaPristupu = zabezpecSluzbu
+	}
+	if err := sluzbaPristupu(dir); err != nil {
 		zapis(dir, "služba prístupu: "+err.Error()) // aktualizácie na nej nestoja
 	}
 	st := &Stav{}
@@ -169,6 +173,10 @@ func main() {
 		x, _ := os.Executable()
 		err = beh(filepath.Dir(x))
 	case "--sluzba":
+		if !pristupTechnikov {
+			err = errors.New("toto vydanie prístup technikov nemá")
+			break
+		}
 		x, _ := os.Executable()
 		err = sluzbaBeh(filepath.Dir(x))
 	case "--stav-pristupu":
