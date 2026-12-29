@@ -1,0 +1,222 @@
+name: Celá skúška
+# Iba skúška. Nič nezverejňuje, nepodpisuje a nemá plán.
+on:
+  push:
+    branches: [claude/cela-skuska]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cela-skuska
+  cancel-in-progress: false
+
+jobs:
+  vyber:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      verzia: ${{ steps.v.outputs.verzia }}
+      treba: ${{ steps.v.outputs.treba }}
+      kluce: ${{ steps.k.outputs.kluce }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false }
+      - name: Skúšky
+        run: python3 -m unittest discover -s uprava -p 'test_*.py'
+      - name: Ktoré vydanie
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHCEM: ${{ inputs.tag }}
+        run: python3 uprava/vyber.py | tee -a "$GITHUB_OUTPUT"
+      - name: Bez podpisových kľúčov sa iba skúša, nevydáva
+        id: k
+        run: '[ -f strazca/kluce/hlavny.pem ] && [ -f strazca/kluce/zalozny.pem ] && echo kluce=ano >> "$GITHUB_OUTPUT" || echo kluce=nie >> "$GITHUB_OUTPUT"'
+      - name: Nenechať GitHub vypnúť plán po 60 dňoch bez zmien
+        if: github.event_name == 'schedule'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/zostav.yml/enable"
+
+  most:
+    needs: vyber
+    if: needs.vyber.outputs.treba == 'ano'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, path: ajkadesk }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { repository: rustdesk/rustdesk, ref: "refs/tags/${{ needs.vyber.outputs.tag }}", submodules: recursive, persist-credentials: false, path: rd }
+      - name: Uprav
+        run: |
+          pip3 install --quiet "pyyaml==6.0.2" "pillow==11.3.0"
+          python3 ajkadesk/uprava/uprav.py rd
+          k() { python3 ajkadesk/uprava/krok.py rd bridge.yml generate_bridge "$1" matrix.job.flutter-version=3.22.3 > "$RUNNER_TEMP/$2.sh"; }
+          k "Install prerequisites" a; k "Install flutter rust bridge deps" b; k "Run flutter rust bridge" c
+          python3 ajkadesk/uprava/krok.py rd bridge.yml --premenne RUST_VERSION CARGO_EXPAND_VERSION FLUTTER_RUST_BRIDGE_VERSION >> "$GITHUB_ENV"
+      - run: bash -e "$RUNNER_TEMP/a.sh"
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with: { toolchain: "${{ env.RUST_VERSION }}", components: rustfmt }
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with: { channel: stable, flutter-version: "3.22.3", cache: false }
+      - run: bash -e "$RUNNER_TEMP/b.sh"
+        working-directory: rd
+      - run: bash -e "$RUNNER_TEMP/c.sh"
+        working-directory: rd
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: most
+          if-no-files-found: error
+          path: |
+            rd/src/bridge_generated.rs
+            rd/src/bridge_generated.io.rs
+            rd/flutter/lib/generated_bridge.dart
+            rd/flutter/lib/generated_bridge.freezed.dart
+
+  windows:
+    needs: [vyber, most]
+    runs-on: windows-2022
+    timeout-minutes: 300
+    env:
+      VERZIA: ${{ needs.vyber.outputs.verzia }}
+      TAG: ${{ needs.vyber.outputs.tag }}
+      VCPKG_ROOT: C:\vcpkg
+      M: "matrix.job.arch=x86_64 matrix.job.flutter-arch=x64 matrix.job.vcpkg-triplet=x64-windows-static matrix.job.build-args=--vram"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, path: ajkadesk }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { repository: rustdesk/rustdesk, ref: "refs/tags/${{ needs.vyber.outputs.tag }}", submodules: recursive, persist-credentials: false, path: rd }
+      - name: Uprav a priprav kroky RustDesku
+        shell: bash
+        env: { PYTHONUTF8: "1" }
+        run: |
+          git -C rd rev-parse HEAD > "$RUNNER_TEMP/rd-commit"
+          python3 -m pip install --quiet "pyyaml==6.0.2" "pillow==11.3.0"
+          python3 ajkadesk/uprava/uprav.py rd
+          k() { python3 ajkadesk/uprava/krok.py rd flutter-build.yml build-for-windows-flutter "$1" $M > "$RUNNER_TEMP/$2"; }
+          k "Replace engine with rustdesk custom flutter engine" engine.ps1
+          k "Patch flutter" patch.sh
+          k "Install vcpkg dependencies" vcpkg.sh
+          k "Build rustdesk" build.ps1
+          k "find Runner.res" res.sh
+          python3 ajkadesk/uprava/krok.py rd third-party-RustDeskTempTopMostWindow.yml build-RustDeskTempTopMostWindow "Build the project" \
+            inputs.configuration=Release inputs.platform=x64 inputs.target_version=Windows10 > "$RUNNER_TEMP/okno.ps1"
+          python3 ajkadesk/uprava/krok.py rd flutter-build.yml --premenne SCITER_RUST_VERSION LLVM_VERSION FLUTTER_VERSION VCPKG_COMMIT_ID >> "$GITHUB_ENV"
+      - name: Strážca
+        shell: bash
+        working-directory: ajkadesk/strazca
+        env: { GOTOOLCHAIN: go1.20.14, GOFLAGS: "-trimpath -buildvcs=false", CGO_ENABLED: "0", GOARCH: amd64 }
+        # Skoro na začiatku, aby sa chyba ukázala hneď, nie po hodine zostavovania.
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/rd/von" "$GITHUB_WORKSPACE/rd/skusobne"
+          go vet ./... && go test ./...
+          go build -ldflags "-s -w -buildid=" -o "$GITHUB_WORKSPACE/rd/von/AjkaDesk-strazca.exe" .
+          go build -tags skuska -o "$GITHUB_WORKSPACE/rd/skusobne/strazca.exe" .
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with: { name: most, path: rd }
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with: { version: "${{ env.LLVM_VERSION }}" }
+      - name: Náhrada za unzip, ktorý na Windowse GitHubu chýba
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/prikazy"
+          printf '%s\n' '#!/bin/bash' '# unzip -q -o SUBOR -d PRIECINOK' 'set -e' '[ "$1 $2 $4" = "-q -o -d" ]' 'mkdir -p "$5"' '/c/Windows/System32/tar.exe -xf "$(cygpath -w "$3")" -C "$(cygpath -w "$5")"' > "$RUNNER_TEMP/prikazy/unzip"
+          chmod +x "$RUNNER_TEMP/prikazy/unzip"
+          cygpath -w "$RUNNER_TEMP/prikazy" >> "$GITHUB_PATH"
+      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with: { channel: stable, flutter-version: "${{ env.FLUTTER_VERSION }}", architecture: x64 }
+      - name: Je Flutter na mieste
+        shell: bash
+        run: flutter --version
+      - name: Flutter od RustDesku
+        working-directory: rd
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\engine.ps1"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Oprava Flutteru
+        working-directory: rd
+        shell: bash
+        run: bash -e "$RUNNER_TEMP/patch.sh"
+      - working-directory: rd/flutter
+        run: flutter pub get --enforce-lockfile
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with: { toolchain: "${{ env.SCITER_RUST_VERSION }}", targets: x86_64-pc-windows-msvc, components: rustfmt }
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with: { vcpkgDirectory: 'C:\vcpkg', vcpkgGitCommitId: "${{ env.VCPKG_COMMIT_ID }}", doNotCache: true }
+      - name: Knižnice
+        working-directory: rd
+        shell: bash
+        env: { VCPKG_BINARY_SOURCES: clear, VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static }
+        run: bash -e "$RUNNER_TEMP/vcpkg.sh"
+      - name: Program
+        working-directory: rd
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:RUNNER_TEMP\build.ps1"
+          if ($LASTEXITCODE) { throw 'build.ps1' }
+          if (-not (Test-Path rustdesk\rustdesk.exe) -or -not (Test-Path rustdesk\librustdesk.dll)) { throw 'program sa nezostavil' }
+      - name: Runner.res
+        working-directory: rd
+        shell: bash
+        run: bash "$RUNNER_TEMP/res.sh"
+      - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+        with: { msbuild-architecture: x86 }
+      - name: Okno na súkromie
+        working-directory: rd
+        shell: pwsh
+        run: |
+          git clone https://github.com/rustdesk-org/RustDeskTempTopMostWindow RustDeskTempTopMostWindow
+          & "$env:RUNNER_TEMP\okno.ps1"
+          Set-Location "$env:GITHUB_WORKSPACE\rd"
+          Copy-Item RustDeskTempTopMostWindow\WindowInjection\x64\Release\WindowInjection.dll rustdesk\ -ErrorAction Stop
+      - name: Inštalačka
+        working-directory: rd
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Move-Item rustdesk\rustdesk.exe rustdesk\AjkaDesk.exe
+          $v = (& .\rustdesk\AjkaDesk.exe --version | Out-String).Trim()
+          if ($v -cne $env:TAG) { throw "program hlási verziu '$v', čakám '$env:TAG'" }
+          $rev = [int]$env:VERZIA.Split('-')[1]
+          function Zabal($r, $kam) {
+            git checkout -- res/msi
+            Push-Location res\msi
+            python preprocess.py --arp -d ../../rustdesk --app-name AjkaDesk -m FDC --revision-version $r
+            if ($LASTEXITCODE) { throw 'preprocess' }
+            nuget restore msi.sln
+            msbuild msi.sln -t:Rebuild -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
+            if ($LASTEXITCODE) { throw 'msbuild' }
+            Pop-Location
+            Move-Item (Get-ChildItem res\msi\Package\bin\*\Release\en-us\Package.msi | Select-Object -First 1).FullName $kam
+          }
+          Zabal $rev "von\AjkaDesk-$env:VERZIA-x86_64.msi"
+          # Iba na skúšku prechodu, do vydania nejdú.
+          Zabal 1 skusobne\prva.msi
+          Zabal 2 skusobne\druha.msi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: program, path: rd/von, if-no-files-found: error }
+      - name: Skúška prechodu, aktualizácie a návratu
+        shell: bash
+        working-directory: rd
+        timeout-minutes: 40
+        env: { PYTHONUTF8: "1" }
+        run: python3 ../ajkadesk/skuska/prechod.py skusobne/prva.msi skusobne/druha.msi "$TAG" skusobne/strazca.exe "$RUNNER_TEMP/skuska"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with: { name: snimky, path: "${{ runner.temp }}/skuska/snimky", if-no-files-found: ignore }
+      - name: Údaje o pôvode
+        shell: bash
+        env: { PYTHONUTF8: "1" }
+        working-directory: rd
+        run: |
+          python3 ../ajkadesk/uprava/povod.py von "$VERZIA" "$TAG" "$(cat "$RUNNER_TEMP/rd-commit")" "$GITHUB_SHA"
+          cat von/povod.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: vysledok, path: rd/von, if-no-files-found: error }
+
