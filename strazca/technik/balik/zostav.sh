@@ -3,7 +3,7 @@
 set -euo pipefail
 T="$(cd "$(dirname "$0")" && pwd)"; mkdir -p "$1"; K="$(cd "$1" && pwd)"; cd "$T/.."
 P="$(mktemp -d)"; trap 'rm -rf "$P" rsrc_windows_*.syso' EXIT
-python3 "$T/../../../uprava/ikony.py" "$T/../../../uprava/obrazky/ajka.jpg" "$P" 1F4A3F
+python3 "$T/../../../uprava/ikony.py" "$T/../../../uprava/obrazky/ajka.jpg" "$P" C9A84C 0F1B2D
 python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1] + "/icon.png").resize((1024, 1024), 1).save(sys.argv[1] + "/ikona.icns")' "$P"
 go-winres simply --icon "$P/icon.ico" --manifest gui --product-name "FDC Technik" --file-description "FDC Technik" --product-version 1.0.0.0 --file-version 1.0.0.0 --arch amd64
 F=(-trimpath -buildvcs=false); export CGO_ENABLED=0
