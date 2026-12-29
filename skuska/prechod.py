@@ -28,6 +28,7 @@ def run(*a, ok=True, t=900):
 def exe(p, *a, **k): return run(PF / p / (p + ".exe"), *a, **k)
 def toml(p, s=""): return (NAST / p / "config" / (p + s + ".toml")).read_text(encoding="utf-8")
 def hodnota(t, m): return re.search(r"(?m)^%s\s*=\s*(.*)$" % re.escape(m), t)[1].strip().strip("'\"")
+PLOCHA = Path(r"C:\Users\Public\Desktop")
 def bezi(p): return "RUNNING" in run("sc", "query", p, ok=False)
 
 
@@ -129,6 +130,7 @@ def rovnake(v):
     tvrd("server ho prijal", hodnota(t, "key_confirmed") == "true")
     tvrd("trvalé heslo ostalo", hodnota(t, "password") == PWD and hodnota(t, "salt") == SALT)
     tvrd("RustDesk je vypnutý, ale nainštalovaný", not bezi("RustDesk") and (PF / "RustDesk/RustDesk.exe").exists())
+    tvrd("na ploche je iba AjkaDesk", (PLOCHA / "AjkaDesk.lnk").exists() and not (PLOCHA / "RustDesk.lnk").exists())
 
 
 def snimky():
@@ -173,7 +175,7 @@ try:
     zly = W / "zly.msi"; zly.write_bytes(b"toto nie je instalacka" * 1000)
     vydaj("0.0.1-1", zly)
     st = beh(ok=False)
-    tvrd("vrátil sa", st["vysledok"] == "vratene")
+    tvrd("vrátil sa aj s ikonou na ploche", st["vysledok"] == "vratene" and (PLOCHA / "RustDesk.lnk").exists())
     cakaj("RustDesk znova beží", lambda: bezi("RustDesk") and exe("RustDesk", "--get-id") == ID)
     zastav_v_okne("RustDesk"); hd.prikaz("zapni", "SK-001")
 

@@ -236,10 +236,7 @@ func (p *pocitac) VypniRustDesk() error {
 	if err := nastavStart("RustDesk", mgr.StartDisabled); err != nil && !nieJeSluzba(err) {
 		return err
 	}
-	l := listaRustDesku()
-	if err := os.Rename(l, cesta(p.dir, "RustDesk Tray.lnk")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
+	p.skryOdkazy(true)
 	return p.Zastav("RustDesk")
 }
 
@@ -248,7 +245,7 @@ func (p *pocitac) ZapniRustDesk() error {
 	if err := nastavStart("RustDesk", mgr.StartAutomatic); err != nil && !nieJeSluzba(err) {
 		return err
 	}
-	os.Rename(cesta(p.dir, "RustDesk Tray.lnk"), listaRustDesku())
+	p.skryOdkazy(false)
 	if err := p.Spusti("RustDesk"); err != nil {
 		return err
 	}
@@ -258,12 +255,32 @@ func (p *pocitac) ZapniRustDesk() error {
 	return nil
 }
 
-func listaRustDesku() string {
-	d, err := windows.KnownFolderPath(windows.FOLDERID_CommonStartup, 0)
-	if err != nil {
-		d = `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup`
+// skryOdkazy odloží modré ikony RustDesku z plochy a ponuky Štart, aby nikto neotváral vypnutý program. Pri návrate ich vráti.
+// Na odkazoch beh nestojí, pri chybe ostanú, kde boli.
+func (p *pocitac) skryOdkazy(skry bool) {
+	for _, o := range []struct {
+		kde  *windows.KNOWNFOLDERID
+		meno string
+	}{{windows.FOLDERID_PublicDesktop, "RustDesk.lnk"}, {windows.FOLDERID_CommonPrograms, "RustDesk"}, {windows.FOLDERID_CommonStartup, "RustDesk Tray.lnk"}} {
+		d, err := windows.KnownFolderPath(o.kde, 0)
+		if err != nil {
+			continue
+		}
+		z, na := filepath.Join(d, o.meno), cesta(p.dir, "odkaz "+o.meno)
+		if !skry {
+			z, na = na, z
+		}
+		if _, err := os.Stat(z); err == nil {
+			os.RemoveAll(na)
+			os.Rename(z, na)
+		}
 	}
-	return filepath.Join(d, "RustDesk Tray.lnk")
+}
+
+func (p *pocitac) zmazOdkazy() {
+	for _, m := range []string{"RustDesk.lnk", "RustDesk", "RustDesk Tray.lnk"} {
+		os.RemoveAll(cesta(p.dir, "odkaz "+m))
+	}
 }
 
 // ---------- čo je nainštalované
@@ -523,8 +540,8 @@ func odstran(nazov string) error {
 
 func (p *pocitac) OdstranRustDesk() error {
 	err := odstran("RustDesk")
-	os.Remove(cesta(p.dir, "RustDesk Tray.lnk"))
 	if err == nil {
+		p.zmazOdkazy()
 		os.Remove(p.znacka())
 	}
 	if e := p.Spusti("AjkaDesk"); err == nil {

@@ -1,5 +1,5 @@
 """Vyrobí ikony z obrázka Ajky. Tvár sa neupravuje, iba oreže do kruhu a zmenší.
-Iba ikona pri hodinách (16 px) má písmeno A na farbe programu, tvár by tam čitateľná nebola.
+Písmeno A je iba v náhradnej ikone pri hodinách, program tam inak ukazuje icon.png.
 python3 ikony.py OBRAZOK VYSTUP FARBA"""
 import base64, struct, sys
 from pathlib import Path
