@@ -24,6 +24,7 @@ type falosny struct {
 	ajkaBezi, potvrdene  bool
 	rust                 StavRustDesk
 	spojenie, bezServera bool
+	vypnuta              bool
 	zla                  map[string]string // verzia -> chyba: instalacia, server, id, sluzba, spadne
 	padni                string            // krok, pri ktorom „vypadne prúd“
 	t                    time.Time
@@ -47,9 +48,10 @@ func (f *falosny) AjkaDesk() (string, bool) {
 	}
 	return f.ajka, f.ajka != "" && f.ajkaBezi
 }
-func (f *falosny) RustDesk() StavRustDesk { return f.rust }
-func (f *falosny) PrebiehaSpojenie() bool { return f.spojenie }
-func (f *falosny) ServerDostupny() bool   { return !f.bezServera }
+func (f *falosny) RustDesk() StavRustDesk      { return f.rust }
+func (f *falosny) VypnutaClovekom(string) bool { return f.vypnuta }
+func (f *falosny) PrebiehaSpojenie() bool      { return f.spojenie }
+func (f *falosny) ServerDostupny() bool        { return !f.bezServera }
 func (f *falosny) ID(p string) string {
 	if p == "RustDesk" {
 		return f.idRust
@@ -323,6 +325,26 @@ func TestSpustiZastavenuSluzbu(t *testing.T) {
 	s.Cyklus(nil, "")
 	if !f.ajkaBezi || s.stav.Vysledok != "opravene" {
 		t.Fatal(s.stav)
+	}
+}
+
+func TestVypnutaClovekomIbaNaPovolenie(t *testing.T) {
+	f := &falosny{rust: NasRustDesk, idRust: "123456789", vypnuta: true}
+	s := novy(t, f)
+	s.Cyklus(mani("1.5.5-1"), "")
+	if len(f.kroky) != 0 || f.ajka != "" || s.stav.Vysledok != "vypnuta" {
+		t.Fatal(f.kroky, s.stav)
+	}
+	s.zapni = true
+	s.Cyklus(mani("1.5.5-1"), "")
+	if f.ajka != "1.5.5-1" || !f.ajkaBezi || f.idAjka != "123456789" {
+		t.Fatal(f.kroky, s.stav)
+	}
+	// Neskôr vypnutá služba AjkaDesku tiež čaká na povolenie, ani novú verziu nedostane.
+	f.ajkaBezi, s.zapni, f.kroky = false, false, nil
+	s.Cyklus(mani("1.5.6-1"), "")
+	if len(f.kroky) != 0 || f.ajkaBezi || s.stav.Vysledok != "vypnuta" {
+		t.Fatal(f.kroky, s.stav)
 	}
 }
 

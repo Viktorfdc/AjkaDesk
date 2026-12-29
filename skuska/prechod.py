@@ -163,14 +163,19 @@ def zastav_v_okne(p):
 
 
 try:
+    print("3b. službu vypol používateľ: bez povolenia sa nič nemení", flush=True)
     zastav_v_okne("RustDesk")
+    hd.kv("zakaznici", "ano")
+    vydaj("0.0.0-9", novsi)
+    tvrd("čaká na povolenie", beh()["vysledok"] == "vypnuta" and not (PF / "AjkaDesk").exists() and "1060" in run("sc", "query", "RustDesk", ok=False))
+    hd.prikaz("zapni", "SK-001")
     print("4. pokazený prvý AjkaDesk: RustDesk musí ostať", flush=True)
     zly = W / "zly.msi"; zly.write_bytes(b"toto nie je instalacka" * 1000)
     vydaj("0.0.1-1", zly)
     st = beh(ok=False)
     tvrd("vrátil sa", st["vysledok"] == "vratene")
     cakaj("RustDesk znova beží", lambda: bezi("RustDesk") and exe("RustDesk", "--get-id") == ID)
-    zastav_v_okne("RustDesk")
+    zastav_v_okne("RustDesk"); hd.prikaz("zapni", "SK-001")
 
     print("5. prechod na AjkaDesk", flush=True)
     v1, v2 = tag + "-1", tag + "-2"
@@ -195,6 +200,8 @@ try:
     run("sc", "stop", "AjkaDesk", ok=False); time.sleep(8)
     beh(ok=False); cakaj("AjkaDesk znova beží", lambda: bezi("AjkaDesk"))
     zastav_v_okne("AjkaDesk")
+    tvrd("vypnutú službu sám nezapne", beh()["vysledok"] == "vypnuta" and not bezi("AjkaDesk"))
+    hd.prikaz("zapni", "SK-001")
     beh(ok=False); cakaj("AjkaDesk znova beží aj po zmazaní služby", lambda: bezi("AjkaDesk")); rovnake(v1)
     print("✅ všetko prešlo", flush=True)
     try:

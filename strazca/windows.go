@@ -105,6 +105,17 @@ func stavSluzby(meno string) (stav svc.State, start uint32, err error) {
 	return
 }
 
+// VypnutaClovekom: „Zastaviť službu“ v okne programu službu zmaže a zapíše stop-service, správca ju môže zakázať vo Windowse.
+// Pád programu ani jednu z týchto stôp nenechá.
+func (p *pocitac) VypnutaClovekom(program string) bool {
+	_, start, err := stavSluzby(program)
+	if nieJeSluzba(err) || err == nil && start == mgr.StartDisabled {
+		return true
+	}
+	b, _ := os.ReadFile(filepath.Join(nastavenia(program), program+"2.toml"))
+	return hodnotaToml(string(b), "stop-service") == "y"
+}
+
 func (p *pocitac) Zastav(program string) error {
 	err := sluzba(program, func(s *mgr.Service) error {
 		s.Control(svc.Stop)
@@ -136,8 +147,12 @@ func (p *pocitac) Spusti(program string) error {
 	if err := zrusZastavenie(program); err != nil {
 		return err
 	}
-	if _, _, err := stavSluzby(program); nieJeSluzba(err) {
+	if _, start, err := stavSluzby(program); nieJeSluzba(err) {
 		if err := vytvorSluzbu(program); err != nil {
+			return err
+		}
+	} else if err == nil && start == mgr.StartDisabled {
+		if err := nastavStart(program, mgr.StartAutomatic); err != nil {
 			return err
 		}
 	}

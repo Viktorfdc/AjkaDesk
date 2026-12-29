@@ -10,7 +10,7 @@ VERZIA = re.compile(r"(\d{1,4})\.(\d{1,4})\.(\d{1,4})-(\d{1,4})")
 SHA = re.compile(r"[0-9a-f]{64}")
 KRUHY = ("skúšobný počítač", "tri počítače", "desatina počítačov", "všetky počítače")
 CAKAJ_H = (12, 24, 24)                     # ako dlho musí kruh bežať bez chyby, kým sa pustí ďalší
-ZNAMY = {"ok", "opravene", "aktualizovane", "odlozene", "stiahnutie", "vratene", "zlyhala", "navrat_zlyhal", "nebezi", "cudzi", "caka", ""}
+ZNAMY = {"ok", "opravene", "aktualizovane", "odlozene", "stiahnutie", "vratene", "zlyhala", "navrat_zlyhal", "nebezi", "cudzi", "caka", "vypnuta", ""}
 ZLE = {"vratene", "zlyhala", "navrat_zlyhal"}
 
 
@@ -212,11 +212,20 @@ class AjkaDesk:
         if g("vysledok") not in ZNAMY:
             h["vysledok"] = ""
         self.q("INSERT OR REPLACE INTO pc VALUES(?,?,?,?,?,?,?,?,?,?)", id, g("verzia"), g("vysledok"), g("text"), g("rustdesk"), g("zla"), g("predosla"), g("windows"), cas, t)
-        n = {"manifest": "", "podpis": "", "navrat_z": self.kv("navrat_z")}
+        n = {"manifest": "", "podpis": "", "navrat_z": self.kv("navrat_z"), "zapni": bool(self.kv("zapni:" + id))}
         if g("vysledok") == "navrat_zlyhal" and self.kv("sos:" + id) != g("zla"):
             self.kv("sos:" + id, g("zla"))
             self.posli("🆘 %s: AjkaDesk %s neprešiel a návrat sa nepodaril. Počítač môže byť bez AjkaDesku, pozri sa naň cez TeamViewer.\n%s" % (self.meno(id), g("zla"), g("text")), [])
         r = self.aktualna()
+        # Službu vypol používateľ. Zapne sa iba po povolení človeka, to platí na jedno zapnutie.
+        if g("vysledok") == "vypnuta":
+            if not n["zapni"] and not self.kv("vypnuta:" + id) and not self.kv("stop") and (g("verzia") or r and self.na_rade(r, id)):
+                self.kv("vypnuta:" + id, "1")
+                kod = next(x["kod"] for x in self.pocitace() if x["id"] == id)
+                self.posli("🔌 %s: %s\nZapnúť tam vzdialený prístup%s?" % (self.meno(id), g("text"), "" if g("verzia") else " a prejsť na AjkaDesk"), [("✅ Zapnúť", "zapni " + kod)])
+        elif g("vysledok") in ("ok", "aktualizovane", "opravene"):
+            self.kv("zapni:" + id, ""), self.kv("vypnuta:" + id, "")
+            n["zapni"] = False
         if not r:
             return n
         v = r["verzia"]
@@ -226,15 +235,18 @@ class AjkaDesk:
             if self.q("UPDATE vydane SET vysledok='zle' WHERE verzia=? AND id=? AND vysledok<>'zle'", v, id).rowcount:
                 self.zlyhalo(r, p, g("text"))
                 r = self.aktualna()
-        if r and cislo(r["verzia"]) >= cislo(g("verzia")) and (r["stav"] == "hotova" or id in self.kruh(r)):
+        if r and cislo(r["verzia"]) >= cislo(g("verzia")) and self.na_rade(r, id):
             v = r["verzia"]
             self.q("INSERT OR IGNORE INTO vydane(verzia,id,kedy) VALUES(?,?,?)", v, id, t)
             n.update(manifest=base64.b64encode(r["manifest"]).decode(), podpis=base64.b64encode(r["podpis"]).decode())
         return n
 
+    def na_rade(self, r, id):
+        return r["stav"] == "hotova" or id in self.kruh(r)
+
     def kruh(self, r):
         """Komu verzia patrí v dnešnom kruhu. Servery idú až v poslednom, poradie je pri každej verzii iné."""
-        s, zname = self.kv("skusobny"), {x["id"] for x in self.q("SELECT id FROM pc WHERE rustdesk<>'cudzi' OR verzia<>''")}
+        s, zname = self.kv("skusobny"), {x["id"] for x in self.q("SELECT id FROM pc WHERE (rustdesk<>'cudzi' OR verzia<>'') AND (vysledok<>'vypnuta' OR id IN (SELECT substr(k,7) FROM kv WHERE k LIKE 'zapni:%' AND v<>''))")}
         if r["kruh"] == 0:
             return {s} if s else set()
         vs = [p for p in self.pocitace() if p["id"] in zname]
@@ -292,7 +304,15 @@ class AjkaDesk:
     def prikaz(self, co, *a):
         """co je "zastav" alebo z tlačidla "zastav:1.5.6-1". Tlačidlo pri staršej správe smie rozosielanie iba zastaviť."""
         co, _, pre = co.partition(":")
+        co, *b = co.split(" ", 1)
+        a = a or b
         with self.zamok:
+            if co == "zapni":
+                p = next((x for x in self.pocitace() if a and x["kod"].lower() == a[0].lower()), None)
+                if not p:
+                    return self.posli("Taký počítač nepoznám.", [])
+                self.kv("zapni:" + p["id"], "1")
+                return self.posli("🔌 %s · %s: službu zapnem do hodiny, keď bude počítač zapnutý." % (p["kod"], p["nazov"]), [])
             r = self.q("SELECT * FROM verzie WHERE stav IN ('ide','hotova','zastavena') ORDER BY pridane DESC LIMIT 1").fetchone()
             if co == "skusobny":
                 p = next((x for x in self.pocitace() if a and x["kod"].lower() == a[0].lower()), None)
@@ -336,7 +356,7 @@ class AjkaDesk:
         t = ["🖥 AjkaDesk %s: %s" % (r["verzia"], {"ide": "rozosiela sa, " + KRUHY[r["kruh"]], "hotova": "hotové", "zastavena": "zastavené", "stahuje": "sťahuje sa", "nahradena": "nahradené"}[r["stav"]])] if r else []
         for x in self.q("SELECT verzia, count(*) n FROM pc GROUP BY verzia ORDER BY n DESC"):
             t.append("• %s: %d" % (x["verzia"] or "ešte RustDesk", x["n"]))
-        z = [self.meno(x["id"]) + ": " + (x["text"] or x["vysledok"]) for x in self.q("SELECT * FROM pc WHERE vysledok IN ('nebezi','stiahnutie','vratene','zlyhala','navrat_zlyhal')")]
+        z = [self.meno(x["id"]) + ": " + (x["text"] or x["vysledok"]) for x in self.q("SELECT * FROM pc WHERE vysledok IN ('nebezi','stiahnutie','vratene','zlyhala','navrat_zlyhal','vypnuta')")]
         return "\n".join(t + (["", "⚠️ Treba pozrieť:"] + ["• " + x for x in z[:15]] if z else []))
 
     def strazi(self, najnovsi, vydany):

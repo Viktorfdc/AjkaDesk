@@ -12,6 +12,7 @@ import (
 type Pocitac interface {
 	AjkaDesk() (verzia string, bezi bool) // prázdna verzia = nie je nainštalovaný
 	RustDesk() StavRustDesk
+	VypnutaClovekom(program string) bool // službu niekto zámerne vypol, nie je to pád
 	PrebiehaSpojenie() bool
 	ServerDostupny() bool
 	ID(program string) string
@@ -73,6 +74,7 @@ var errNeskor = errors.New("neskôr")
 type Strazca struct {
 	p       Pocitac
 	dir     string
+	zapni   bool // človek v HelpDesku pri tomto počítači povolil zapnúť vypnutú službu
 	stav    *Stav
 	uloz    func() error
 	stiahni func(m Manifest, s Subor, kam string) error
@@ -109,6 +111,15 @@ func (s *Strazca) Cyklus(ciel *Manifest, navratZ string) error {
 	}
 	mam, bezi := s.p.AjkaDesk()
 	inst := mam != ""
+	program := "AjkaDesk"
+	if !inst && s.p.RustDesk() == NasRustDesk {
+		program = "RustDesk"
+	}
+	// Vypnutú službu mohol niekto chcieť vypnúť, vzdialený prístup sa preto potichu nezapína.
+	if !s.zapni && (inst || program == "RustDesk") && s.p.VypnutaClovekom(program) {
+		s.hlas("vypnuta", "Službu "+program+" vypol používateľ. Zapnem ju, až keď to v HelpDesku povolíš.")
+		return nil
+	}
 	if ciel == nil || (inst && !novsia(ciel.Verzia, mam)) {
 		if inst && !bezi {
 			// Oprava: služba spadla alebo ju niekto zastavil.

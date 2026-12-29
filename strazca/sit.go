@@ -61,6 +61,7 @@ type Plan struct {
 	Manifest string `json:"manifest"` // base64, prázdne = nič nové
 	Podpis   string `json:"podpis"`
 	NavratZ  string `json:"navrat_z"`
+	Zapni    bool   `json:"zapni"` // povolenie zapnúť službu, ktorú vypol používateľ
 }
 
 func mac(k []byte, t string) string {

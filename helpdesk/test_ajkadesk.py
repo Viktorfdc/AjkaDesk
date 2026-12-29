@@ -140,6 +140,30 @@ class Skuska(unittest.TestCase):
         self.vydaj("1.5.7-1")                                # nový podpis zastavenie ruší
         self.assertNotEqual(self.pytaj(self.pc[1], {"verzia": "1.5.5-1"})["manifest"], "")
 
+    def test_vypnuta_sluzba_caka_na_povolenie(self):
+        self.a.kv("zakaznici", "ano")
+        self.a.prikaz("skusobny", "K-001")
+        self.vydaj("1.5.5-1")
+        p, h = self.pc[1], {"rustdesk": "nas", "vysledok": "vypnuta", "text": "Službu RustDesk vypol používateľ."}
+        self.von.clear()
+        for _ in range(3):
+            self.assertFalse(self.pytaj(p, h)["zapni"])
+        self.assertEqual([(len(x[0]) > 0, [t for _, t in x[1]]) for x in self.von], [(True, ["zapni K-001:1.5.5-1"])])   # iba jedna správa
+        self.a.prikaz("zapni K-001:1.5.5-1")
+        o = self.pytaj(p, h)
+        self.assertTrue(o["zapni"] and o["manifest"])
+        self.pytaj(p, {"verzia": "1.5.5-1", "vysledok": "aktualizovane"})
+        self.assertFalse(self.pytaj(p, dict(h, verzia="1.5.5-1"))["zapni"])                                              # nabudúce sa pýta znova
+
+    def test_vypnuta_sluzba_nezdrzi_ostatnych(self):
+        self.a.kv("zakaznici", "ano")
+        self.a.prikaz("skusobny", "K-001")
+        self.vydaj("1.5.5-1")
+        for p in self.pc[2:12]:
+            self.pytaj(p, {"rustdesk": "nas", "vysledok": "vypnuta"})
+        r = dict(self.a.aktualna(), kruh=3)
+        self.assertFalse({p["id"] for p in self.pc[2:12]} & self.a.kruh(r))
+
     def test_stare_tlacidlo_iba_zastavi(self):
         self.a.prikaz("skusobny", "K-001")
         self.vydaj("1.5.5-1")

@@ -17,7 +17,7 @@ func rdText(s StavRustDesk) string { return [...]string{"ziadny", "nas", "cudzi"
 func hlasenie(p Pocitac, st *Stav, vlastny string) Hlasenie {
 	v, bezi := p.AjkaDesk()
 	h := Hlasenie{Verzia: v, Vysledok: st.Vysledok, Text: skrat(st.Text, 300), RustDesk: rdText(p.RustDesk()), Strazca: vlastny, Predosla: st.Predosla, Windows: verziaWindows()}
-	if v != "" && !bezi {
+	if v != "" && !bezi && st.Vysledok != "vypnuta" {
 		h.Vysledok = "nebezi"
 	}
 	for z := range st.Pokusy {
@@ -91,6 +91,7 @@ func beh(dir string) error {
 			}
 		}
 	}
+	s.zapni = pl.Zapni
 	pred := *st
 	err = s.Cyklus(ciel, pl.NavratZ)
 	if err != nil && !errors.Is(err, errNeskor) {
