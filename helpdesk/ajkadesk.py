@@ -96,13 +96,18 @@ class AjkaDesk:
     pocitace() vráti [{"id","kod","nazov","kluc","server":bool}] aktívnych počítačov."""
 
     def __init__(self, dir, kluce, pocitace, posli, teraz=lambda: dt.datetime.now().timestamp()):
-        self.dir, self.pocitace, self.posli, self.teraz = Path(dir), pocitace, posli, teraz
+        self.dir, self.pocitace, self._posli, self.teraz = Path(dir), pocitace, posli, teraz
         self.dir.mkdir(parents=True, exist_ok=True)
         self.kluce = [nacitaj_kluc(p) for p in kluce]
         self.zamok = threading.RLock()
         self.db = sqlite3.connect(self.dir / "ajkadesk.db", check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+
+    def posli(self, text, tlacidla):
+        """Každé tlačidlo nesie číslo verzie, ku ktorej správa patrí."""
+        r = self.q("SELECT verzia FROM verzie WHERE stav IN ('ide','hotova','zastavena') ORDER BY pridane DESC LIMIT 1").fetchone()
+        self._posli(text, [(n, "%s:%s" % (p, r["verzia"]) if r else p) for n, p in tlacidla])
 
     def q(self, s, *a):
         return self.db.execute(s, a)
@@ -126,6 +131,8 @@ class AjkaDesk:
             zr |= {k for k in m.get("zrus_kluce", []) if k != m["podpisal"]}
             self.kv("zrusene", json.dumps(sorted(zr)))
             self.q("INSERT INTO verzie VALUES(?,?,?,'stahuje',0,0,?)", v, manifest, podpis, self.teraz())
+            self.kv("stop", "")              # podpis novej verzie je súhlas človeka, ruší staré zastavenie aj návrat
+            self.kv("navrat_z", "")
             return v
 
     def subor(self, sha):
@@ -174,6 +181,8 @@ class AjkaDesk:
 
     # ---------- počítače
     def aktualna(self):
+        if self.kv("stop"):                  # Zastaviť platí na všetko, aj na staršiu hotovú verziu
+            return None
         return self.q("SELECT * FROM verzie WHERE stav IN ('ide','hotova') ORDER BY pridane DESC LIMIT 1").fetchone()
 
     def odpoved(self, kto, cas, podpis, telo):
@@ -245,7 +254,7 @@ class AjkaDesk:
     def tik(self):
         with self.zamok:
             r = self.q("SELECT * FROM verzie WHERE stav='ide'").fetchone()
-            if not r:
+            if not r or self.kv("stop"):
                 return
             t, v, k = self.teraz(), r["verzia"], r["kruh"]
             c = self.kruh(r)
@@ -281,6 +290,8 @@ class AjkaDesk:
 
     # ---------- príkazy človeka
     def prikaz(self, co, *a):
+        """co je "zastav" alebo z tlačidla "zastav:1.5.6-1". Tlačidlo pri staršej správe smie rozosielanie iba zastaviť."""
+        co, _, pre = co.partition(":")
         with self.zamok:
             r = self.q("SELECT * FROM verzie WHERE stav IN ('ide','hotova','zastavena') ORDER BY pridane DESC LIMIT 1").fetchone()
             if co == "skusobny":
@@ -294,19 +305,26 @@ class AjkaDesk:
             if not r:
                 return self.posli("Zatiaľ nemám žiadnu verziu AjkaDesku.", [])
             v = r["verzia"]
+            if pre and pre != v:
+                if co not in ("zastav", "navrat"):
+                    return self.posli("Tá správa patrí k staršej verzii %s, nič som nespravil.\n\n%s" % (pre, self.prehlad()), [])
+                co = "zastav"
             if co == "zastav":
+                self.kv("stop", "ano")
                 self.q("UPDATE verzie SET stav='zastavena' WHERE verzia=?", v)
                 self.posli("⛔ AjkaDesk %s sa ďalej nerozosiela. Kto ho už má, tomu ostáva." % v, [("▶️ Pokračovať", "pokracuj"), ("↩️ Vrátiť všade", "navrat")])
-            elif co == "pokracuj" and r["stav"] == "zastavena":
+            elif co == "pokracuj" and (r["stav"] == "zastavena" or self.kv("stop")):
+                self.kv("stop", "")
                 self.kv("navrat_z", "")
                 self.q("UPDATE verzie SET stav='ide', kruh_od=? WHERE verzia=?", self.teraz(), v)
                 self.posli("▶️ AjkaDesk %s pokračuje: %s." % (v, KRUHY[r["kruh"]]), [])
-            elif co == "povol" and r["stav"] == "ide" and r["kruh"] == 0 and self.kv("pytal") == v:
+            elif co == "povol" and not self.kv("stop") and r["stav"] == "ide" and r["kruh"] == 0 and self.kv("pytal") == v:
                 self.kv("zakaznici", "ano")
                 self.posun(r)
-            elif co == "dalej" and r["stav"] == "ide" and r["kruh"] < 3:
+            elif co == "dalej" and not self.kv("stop") and r["stav"] == "ide" and r["kruh"] < 3:
                 self.posun(r)
             elif co == "navrat":
+                self.kv("stop", "ano")
                 self.q("UPDATE verzie SET stav='zastavena' WHERE verzia=?", v)
                 self.kv("navrat_z", v)
                 self.posli("↩️ Počítače s AjkaDeskom %s sa do hodiny od zapnutia vrátia na to, čo mali predtým." % v, [])

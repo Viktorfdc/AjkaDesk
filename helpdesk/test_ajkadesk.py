@@ -122,6 +122,35 @@ class Skuska(unittest.TestCase):
         r = self.pytaj(self.pc[1], {"verzia": "1.5.6-1", "vysledok": "ok"})
         self.assertEqual((r["navrat_z"], r["manifest"]), ("1.5.6-1", ""))
 
+    def test_zastavenie_plati_na_vsetko(self):
+        self.a.kv("zakaznici", "ano")
+        self.a.prikaz("skusobny", "K-001")
+        self.vydaj("1.5.5-1")
+        self.hodina(66)
+        self.assertEqual(self.a.aktualna()["stav"], "hotova")
+        self.vydaj("1.5.6-1")
+        novy = dict(self.pc[0], id="f" * 32, kod="K-900")
+        self.pc.append(novy)
+        self.a.prikaz("zastav:1.5.6-1")
+        q = lambda: self.pytaj(novy, {"rustdesk": "nas"})["manifest"]
+        self.assertEqual(q(), "")                            # ani staršia hotová verzia
+        self.a.prikaz("pokracuj:1.5.6-1")
+        self.assertNotEqual(self.pytaj(self.pc[1], {"verzia": "1.5.5-1"})["manifest"], "")
+        self.a.prikaz("zastav")
+        self.vydaj("1.5.7-1")                                # nový podpis zastavenie ruší
+        self.assertNotEqual(self.pytaj(self.pc[1], {"verzia": "1.5.5-1"})["manifest"], "")
+
+    def test_stare_tlacidlo_iba_zastavi(self):
+        self.a.prikaz("skusobny", "K-001")
+        self.vydaj("1.5.5-1")
+        self.assertEqual([p for _, p in self.von[-1][1]], ["zastav:1.5.5-1"])
+        self.vydaj("1.5.6-1")
+        for co in ("povol", "pokracuj", "dalej"):
+            self.a.prikaz(co + ":1.5.5-1")
+            self.assertEqual((self.a.kv("stop"), self.a.aktualna()["kruh"]), ("", 0))
+        self.a.prikaz("navrat:1.5.5-1")
+        self.assertEqual((self.a.kv("stop"), self.a.kv("navrat_z")), ("ano", ""))
+
     def test_vypnuty_pocitac_nezdrzi_ostatnych(self):
         self.a.kv("zakaznici", "ano")
         self.a.prikaz("skusobny", "K-001")

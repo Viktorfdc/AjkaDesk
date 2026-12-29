@@ -143,7 +143,7 @@ def main():
     m = manifest(p, [der_odtlacok(D / "ajkadesk-hlavny.pem")] if a.zrus_hlavny else ())
     print("Zadaj heslo ku kľúču (%s). Tým verziu %s schváliš." % (k, v), flush=True)
     s = podpis(m, D / ("ajkadesk-%s.key" % k), D / ("ajkadesk-%s.pem" % k))
-    von = a.von / ("AjkaDesk-%s.fdc" % v)
+    von = a.von / ("AjkaDesk-%s.ajkadesk" % v)
     von.write_bytes(b"FDCAJKADESK1\n" + base64.b64encode(s) + b"\n" + m)
     VYDANE.write_text(json.dumps(hotove + [v]))
     print("✅ Podpísané:", von)

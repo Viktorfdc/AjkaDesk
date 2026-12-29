@@ -38,9 +38,10 @@ Hotový modul je `helpdesk/ajkadesk.py` (iba štandardný Python). Pripojenie:
 - `a = AjkaDesk(DATA/"ajkadesk", [hlavny_pem, zalozny_pem], pocitace, posli)`; `pocitace()` vráti `[{"id","kod","nazov","kluc","server"}]` aktívnych počítačov, `posli(text, [(nápis, príkaz)])` pošle správu do FDC – HelpDesk.
 - `POST /ad?op=plan`: `kod, telo, podpis = a.odpoved(X-Fdc-Kto, X-Fdc-Cas, X-Fdc-Podpis, telo)`, podpis vrátiť v hlavičke `X-Fdc-Podpis`.
 - `GET /ad/<sha256>`: súbor z `a.subor(sha)`, inak 404. Použiť rovnaké obmedzenie naraz stiahnutí ako pri `/s/`.
-- Nový podpísaný balík z Macu: `a.prijmi_vydanie(manifest, podpis)`, potom vo vlákne `a.stiahni()`. Tvar balíka: `FDCAJKADESK1\n` + podpis v base64 + `\n` + manifest.
+- Nový podpísaný balík z Macu: `a.prijmi_vydanie(manifest, podpis)`, potom vo vlákne `a.stiahni()`. Balík má príponu `.ajkadesk` a príde do priečinka `nove`. Tvar: `FDCAJKADESK1\n` + podpis v base64 + `\n` + manifest.
 - Raz za minútu `a.tik()`. Raz denne `a.strazi(verzia, čas_vydania)` podľa najnovšieho vydania RustDesku na GitHube.
-- Tlačidlá a príkazy: `a.prikaz("zastav" | "pokracuj" | "navrat" | "povol" | "dalej" | "stav")`, `/ajkadesk skusobny KÓD` je `a.prikaz("skusobny", KÓD)`. Prijať iba od Viktora.
+- Tlačidlá a príkazy: `a.prikaz("zastav" | "pokracuj" | "navrat" | "povol" | "dalej" | "stav")`, `/ajkadesk skusobny KÓD` je `a.prikaz("skusobny", KÓD)`. Prijať iba od Viktora. Tlačidlá nesú aj verziu (`zastav:1.5.6-1`), celý text treba vrátiť do `prikaz`. Tlačidlo pri staršej správe vie rozosielanie iba zastaviť.
+- Zastaviť a Vrátiť všade platia na všetky verzie, kým človek nedá Pokračovať alebo nepodpíše novú.
 
 **Človek pri novej verzii v HelpDesku neťuká.** Súhlasom je podpis na Macu. Iba pri prvej verzii sa HelpDesk po skúške opýta, či smie ísť k zákazníkom. Tlačidlo Zastaviť je pri každej správe.
 
