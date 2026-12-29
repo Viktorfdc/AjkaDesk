@@ -209,7 +209,7 @@ jobs:
       - name: Skúška prechodu, aktualizácie a návratu
         shell: bash
         working-directory: rd
-        timeout-minutes: 40
+        timeout-minutes: 70
         env: { PYTHONUTF8: "1" }
         run: python3 ../ajkadesk/skuska/prechod.py skusobne/prva.msi skusobne/druha.msi "$TAG" skusobne/strazca.exe "$RUNNER_TEMP/skuska"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

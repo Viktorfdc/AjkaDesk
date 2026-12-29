@@ -56,7 +56,8 @@ stiahni(SRV[0], W / "s.zip")
 tvrd("odtlačok servera", hashlib.sha256((W / "s.zip").read_bytes()).hexdigest() == SRV[1])
 zipfile.ZipFile(W / "s.zip").extractall(W / "s")
 sd = W / "s/x86_64"
-procesy = [subprocess.Popen([str(sd / x)], cwd=sd, stdout=open(W / (x + ".txt"), "w"), stderr=subprocess.STDOUT) for x in ("hbbs.exe", "hbbr.exe")]
+server = lambda x: subprocess.Popen([str(sd / x)], cwd=sd, stdout=open(W / (x + ".txt"), "a"), stderr=subprocess.STDOUT)
+procesy = [server(x) for x in ("hbbs.exe", "hbbr.exe")]
 cakaj("kľúč servera", lambda: (sd / "id_ed25519.pub").read_text().strip(), 30)
 srvkluc = (sd / "id_ed25519.pub").read_text().strip()
 
@@ -112,7 +113,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
         c = hd.subor(s.path.removeprefix("/ad/"))
         s.send_response(200 if c else 404); s.send_header("Content-Length", str(c.stat().st_size if c else 0)); s.end_headers()
-        if c:
+        if c and PR.get("vypadok"): s.wfile.write(open(c, "rb").read(1 << 20)); s.wfile.flush(); s.close_connection = True; s.connection.shutdown(2)
+        elif c:
             with open(c, "rb") as f: shutil.copyfileobj(f, s.wfile)
     def do_POST(s):
         if s.path == "/ad?op=pristup": return pristup(s)
@@ -321,6 +323,47 @@ for ($i=0; $i -lt 30; $i++) { $h=[O]::FindWindow('#32770', 'AjkaDesk: ' + 'vzdia
     run(S, "--povol-znova"); tvrd("po povolení áno", run(strazca, "--instaluj", W / "n.json") == "ok")
     hd.kv("navrat_z", ""); hd.q("UPDATE verzie SET stav='ide' WHERE verzia=?", v2); hd.q("UPDATE verzie SET stav='nahradena' WHERE verzia<>?", v2)
     tvrd("prechod prejde znova", beh()["vysledok"] == "aktualizovane"); rovnake(v2)
+    def naRustDesku(co): cakaj(co + ": RustDesk beží s pôvodným ID aj heslom", lambda: bezi("RustDesk") and not bezi("AjkaDesk") and exe("RustDesk", "--get-id") == ID and hodnota(toml("RustDesk"), "password") == PWD)
+    def znova():
+        run(S, "--povol-znova"); hd.kv("stop", ""); hd.q("UPDATE verzie SET stav='ide' WHERE verzia=?", v2)
+    def pocas(f):
+        """Spustí strážcu a f zavolá, keď je výmena rozrobená a beží inštalácia."""
+        k0 = time.time(); run("schtasks", "/Run", "/TN", "FDC AjkaDesk strazca")
+        while time.time() - k0 < 180:
+            try:
+                if json.loads((DIR / "stav.json").read_text(encoding="utf-8")).get("prebieha") == v2 and (PF / "AjkaDesk").exists(): f(); return
+            except (OSError, ValueError): pass
+            time.sleep(0.2)
+        raise SystemExit("⛔ výmena sa nezačala")
+
+    print("15. antivírus zmaže AjkaDesk", flush=True)
+    run("sc", "stop", "AjkaDesk", ok=False); time.sleep(3); run("taskkill", "/F", "/IM", "AjkaDesk.exe", ok=False); time.sleep(2)
+    (PF / "AjkaDesk/AjkaDesk.exe").unlink()
+    tvrd("najprv iba hlási", beh(ok=False)["vysledok"] == "nebezi")
+    tvrd("potom sa vráti", beh(ok=False)["vysledok"] == "vratene"); naRustDesku("po zmazaní")
+
+    print("16. výpadky spojenia", flush=True)
+    procesy[0].kill(); procesy[0].wait(); znova()
+    tvrd("bez servera sa výmena nezačne", beh(ok=False)["vysledok"] == "odlozene" and bezi("RustDesk") and not (PF / "AjkaDesk/AjkaDesk.exe").exists())
+    procesy[0] = server("hbbs.exe"); time.sleep(5)
+    for c in DIR.glob("*.msi"): c.unlink()
+    PR["vypadok"] = True; znova()
+    tvrd("prerušené sťahovanie nič nezmení", beh(ok=False)["vysledok"] == "stiahnutie" and bezi("RustDesk") and not list(DIR.glob("*.msi")))
+    PR["vypadok"] = False; znova()
+    pocas(procesy[0].kill)
+    while "Running" in run("powershell", "-NoProfile", "-Command", "(Get-ScheduledTask 'FDC AjkaDesk strazca').State"): time.sleep(5)
+    st = json.loads((DIR / "stav.json").read_text(encoding="utf-8")); print("  stav:", st["vysledok"], st.get("text"), flush=True)
+    procesy[0] = server("hbbs.exe")
+    tvrd("server vypadol počas výmeny: vrátil sa", st["vysledok"] == "vratene"); naRustDesku("po výpadku servera")
+
+    print("17. výpadok prúdu počas inštalácie", flush=True)
+    znova(); time.sleep(5)
+    pocas(lambda: [run("taskkill", "/F", "/IM", x, ok=False) for x in ("AjkaDesk-strazca.exe", "msiexec.exe")])
+    time.sleep(5); print("  po výpadku: AjkaDesk %s, RustDesk %s, prebieha %s" % (bezi("AjkaDesk"), bezi("RustDesk"), json.loads((DIR / "stav.json").read_text(encoding="utf-8")).get("prebieha")), flush=True)
+    st = beh(ok=False)
+    tvrd("ďalší beh výmenu dokončil alebo vrátil", not st.get("prebieha") and (bezi("AjkaDesk") or bezi("RustDesk")))
+    if st["vysledok"] != "aktualizovane" and not bezi("AjkaDesk"): naRustDesku("po výpadku prúdu"); znova(); beh()
+    rovnake(v2)
     print("✅ všetko prešlo", flush=True)
     try:
         snimky()

@@ -24,7 +24,7 @@ type falosny struct {
 	ajkaBezi, potvrdene  bool
 	rust                 StavRustDesk
 	spojenie, bezServera bool
-	vypnuta              bool
+	vypnuta, zmazany     bool
 	zla                  map[string]string // verzia -> chyba: instalacia, server, id, sluzba, spadne
 	padni                string            // krok, pri ktorom „vypadne prúd“
 	t                    time.Time
@@ -65,9 +65,16 @@ func (f *falosny) Zastav(p string) error {
 	}
 	return nil
 }
-func (f *falosny) Spusti(p string) error { f.krok("spusti " + p); f.ajkaBezi = true; return nil }
-func (f *falosny) VypniRustDesk() error  { f.rust = VypnutyRustDesk; f.krok("vypni"); return nil }
-func (f *falosny) ZapniRustDesk() error  { f.krok("zapni"); f.rust = NasRustDesk; return nil }
+func (f *falosny) Spusti(p string) error {
+	f.krok("spusti " + p)
+	if f.zmazany {
+		return errors.New("súbor sa nenašiel")
+	}
+	f.ajkaBezi = true
+	return nil
+}
+func (f *falosny) VypniRustDesk() error { f.rust = VypnutyRustDesk; f.krok("vypni"); return nil }
+func (f *falosny) ZapniRustDesk() error { f.krok("zapni"); f.rust = NasRustDesk; return nil }
 func (f *falosny) Zalohuj(p, kam string) error {
 	f.krok("zalohuj")
 	os.MkdirAll(kam, 0o700)
@@ -485,5 +492,33 @@ func TestPovolZnova(t *testing.T) {
 	nacitajJSON(cesta(d, "stav.json"), st)
 	if _, err := os.Stat(cesta(d, "rucny-navrat")); err == nil || len(st.Zakazane) != 0 || st.Najvyssia != "1.5.5-1" {
 		t.Fatal("zákaz sa mal zrušiť a ostatný stav ostať")
+	}
+}
+
+// Antivírus zmazal AjkaDesk: kým je RustDesk odložený, počítač sa naň vráti. Bez neho sa iba hlási chyba.
+func TestZmazanyAntivirusom(t *testing.T) {
+	f := &falosny{rust: NasRustDesk, idRust: "123456789"}
+	s := novy(t, f)
+	s.Cyklus(mani("1.5.5-1"), "")
+	s.Cyklus(mani("1.5.6-1"), "")
+	f.ajkaBezi, f.zmazany = false, true
+	if s.Cyklus(mani("1.5.6-1"), ""); s.stav.Vysledok != "nebezi" || f.rust != VypnutyRustDesk {
+		t.Fatal("po prvom raze sa ešte nevracia", s.stav)
+	}
+	poVypadku(s) // počíta sa aj cez reštart
+	s.stav.NejdeSpustit = 1
+	s.Cyklus(mani("1.5.6-1"), "")
+	nieBezPristupu(t, f)
+	if s.stav.Vysledok != "vratene" || !strings.Contains(s.stav.Text, "antivírus") || f.ajka != "" {
+		t.Fatalf("%+v %+v", s.stav, f)
+	}
+	f = &falosny{ajka: "1.5.5-1", idAjka: "1", zmazany: true}
+	s = novy(t, f)
+	s.stav.Verzia = "1.5.5-1"
+	for i := 0; i < 3; i++ {
+		s.Cyklus(nil, "")
+	}
+	if s.stav.Vysledok != "nebezi" || f.ajka != "1.5.5-1" {
+		t.Fatalf("%+v %+v", s.stav, f)
 	}
 }

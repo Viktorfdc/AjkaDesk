@@ -54,6 +54,7 @@ type Stav struct {
 	Zakazane      map[string]bool   `json:"zakazane,omitempty"`
 	RustDeskVypol int64             `json:"rustdesk_vypol,omitempty"`
 	OdlozeneOd    int64             `json:"odlozene_od,omitempty"`
+	NejdeSpustit  int               `json:"nejde_spustit,omitempty"` // koľkokrát za sebou AjkaDesk nešiel spustiť
 	ZruseneKluce  map[string]bool   `json:"zrusene_kluce,omitempty"`
 	Vysledok      string            `json:"vysledok"`
 	Text          string            `json:"text,omitempty"`
@@ -104,7 +105,7 @@ func (s *Strazca) Cyklus(ciel *Manifest, navratZ string) error {
 		return err
 	}
 	if navratZ != "" && navratZ == s.stav.Verzia {
-		return s.naPredoslu()
+		return s.naPredoslu(errors.New("návrat na pokyn z HelpDesku"))
 	}
 	if err := s.uprac(); err != nil {
 		return err
@@ -125,12 +126,20 @@ func (s *Strazca) Cyklus(ciel *Manifest, navratZ string) error {
 			// Oprava: služba spadla alebo ju niekto zastavil.
 			if err := s.p.Spusti("AjkaDesk"); err != nil {
 				s.hlas("nebezi", "AjkaDesk nebeží a nejde spustiť: "+err.Error())
+				s.stav.NejdeSpustit++
+				// Napríklad ho zmazal antivírus. Kým je RustDesk iba odložený, počítač bez prístupu neostane.
+				if s.stav.NejdeSpustit >= pokusovMax && s.stav.Verzia != "" && s.p.RustDesk() == VypnutyRustDesk {
+					s.stav.NejdeSpustit, s.stav.Predosla = 0, ""
+					return s.naPredoslu(fmt.Errorf("AjkaDesk nejde spustiť, možno ho odstránil antivírus: %w", err))
+				}
 				return err
 			}
+			s.stav.NejdeSpustit = 0
 			s.hlas("opravene", "AjkaDesk nebežal, znova som ho spustil.")
 			return nil
 		}
 		if inst {
+			s.stav.NejdeSpustit = 0
 			s.hlas("ok", "")
 		} else {
 			s.hlas("caka", "")
@@ -388,8 +397,8 @@ func (s *Strazca) vratVerziu(zla, dobra string) error {
 	return s.overBeh(dobra, s.stav.IDPred)
 }
 
-// naPredoslu: návrat na pokyn z HelpDesku, iba na verziu, ktorá na tomto počítači už bežala.
-func (s *Strazca) naPredoslu() error {
+// naPredoslu: návrat na pokyn z HelpDesku alebo človeka, iba na to, čo na tomto počítači už bežalo.
+func (s *Strazca) naPredoslu(pokyn error) error {
 	st := s.stav
 	z, na := st.Verzia, st.Predosla
 	if na == "" {
@@ -427,7 +436,6 @@ func (s *Strazca) naPredoslu() error {
 	if err := s.uloz(); err != nil {
 		return err
 	}
-	pokyn := errors.New("návrat na pokyn z HelpDesku")
 	if err := s.navrat(pokyn); !errors.Is(err, pokyn) || st.Prebieha != "" {
 		return err
 	}

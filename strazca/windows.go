@@ -699,7 +699,7 @@ func navratNaRustDesk() error {
 	}
 	s := &Strazca{p: p, dir: d, stav: st, uloz: func() error { return ulozJSON(cesta(d, "stav.json"), st) }}
 	st.Predosla = ""
-	if err := s.naPredoslu(); err != nil {
+	if err := s.naPredoslu(errors.New("návrat na príkaz človeka pri počítači")); err != nil {
 		return err
 	}
 	if p.RustDesk() != NasRustDesk {

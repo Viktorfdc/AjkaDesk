@@ -209,7 +209,7 @@ func main() {
 func povolZnova(d string) error {
 	st := &Stav{}
 	if err := nacitajJSON(cesta(d, "stav.json"), st); err == nil {
-		st.Zakazane = nil
+		st.Zakazane, st.Pokusy = nil, nil
 		if err := ulozJSON(cesta(d, "stav.json"), st); err != nil {
 			return err
 		}
