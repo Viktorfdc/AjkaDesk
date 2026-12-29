@@ -355,6 +355,13 @@ func behPristupu(dir string, stop <-chan struct{}) error {
 		}
 	}
 	p := novyPristup(miesto{&pocitac{n, dir}}, st, uloz, func(t string) { zapis(dir, t) })
+	p.over = func(m, pod string) (*Povolenie, error) {
+		a := &Stav{} // zrušené kľúče pozná aktualizácia
+		if err := nacitajJSON(cesta(dir, "stav.json"), a); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		return overPovolenie(m, pod, n.ID, doverovane(), a.ZruseneKluce)
+	}
 	h := &http.Server{Handler: p, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10}
 	go h.Serve(l)
 	defer h.Close()

@@ -92,10 +92,10 @@ def manifest(p, zrus=()):
     return json.dumps(m, sort_keys=True).encode()
 
 
-def podpis(m, kluc, verejny):
+def podpis(m, kluc, verejny, kontext=KONTEXT):
     with tempfile.TemporaryDirectory() as t:
         a, s = Path(t) / "m", Path(t) / "s"
-        a.write_bytes(KONTEXT + m)
+        a.write_bytes(kontext + m)
         # Heslo si vypýta openssl priamo v Termináli, tento skript ho nevidí.
         if subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(kluc), "-out", str(s), str(a)]).returncode:
             raise Zle("podpis sa nepodaril, asi zlé heslo")

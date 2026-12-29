@@ -1,6 +1,6 @@
 # AjkaDesk: rozhranie pre DesktopInfo a HelpDesk
 
-Prístup technikov (`POST /ad?op=pristup`) vo vydaní nie je: strážca službu nevytvorí a pokyn neprijme. Je iba v zostave so značkou `pristup`.
+Prístup technikov (`POST /ad?op=pristup`) je zvlášť, strážca ho bez `"povol": true` a bez platného povolenia podpísaného na Macu nezapne a nič nemení. Povolenie je v časti „Povolenie prístupu“.
 
 Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslených údajoch. Prechod, aktualizácia a návrat prešli na dočasnom Windowse na GitHube. Na skutočnom počítači ani na FDCS2 zatiaľ nebežali. SHA-256 príde s prvým podpísaným vydaním.
 
@@ -79,3 +79,14 @@ Strážca pošle: `{"verzia","vysledok","text","rustdesk","strazca","zla","predo
 `{"schema":1,"verzia":"1.5.5-1","commit":"…","msi":{"meno","velkost","sha256"},"strazca":{"meno","velkost","sha256"},"povod":"https://github.com/Viktorfdc/AjkaDesk/releases/download/v1.5.5-1/","zrus_kluce":[]}`
 
 Podpis je RSA 3072, PKCS#1 v1.5, SHA-256 nad `"AjkaDesk manifest v1\n"` + presné bajty manifestu. Pokrýva teda názov programu aj číslo verzie. Počítač prijme iba platný podpis a verziu, ktorá nie je staršia ako najvyššia, ktorú už mal.
+
+## Povolenie prístupu
+Kto ovládne HelpDesk, nesmie sa tým dostať na počítače zákazníkov. Preto počítač na pripájanie technikov povoľuje človek na Macu (`mac/pristup.py`) rovnakým kľúčom, akým sa podpisujú verzie.
+
+- Podpísaný text je `"AjkaDesk pristup v1\n"` + JSON `{"schema":1,"cislo":čas podpisu,"do":koniec platnosti,"pocitace":{odtlačok:režim}}`. Podpis RSA PKCS#1 v1.5 so SHA-256. Platnosť je najviac 400 dní.
+- `odtlačok` = prvých 32 znakov hex zo `SHA256("pristup|" + id počítača)`. Počítač sa zo zoznamu o iných nič nedozvie.
+- Režim: 0 = bez otázky, 1 = pred každým pripojením sa opýtať človeka pri počítači, 2 = zákaz.
+- HelpDesk ho posiela v odpovedi na `op=pristup` ako `"povolenie":{"m":base64,"p":base64}`, kým strážca v `cislo` nehlási rovnaké číslo.
+- Strážca prijme iba vyššie `cislo`, než má. Bez platného povolenia prístup nezapne ani nenastaví heslo. Pri zákaze ukončí aj bežiace spojenie, pri zákaze a po uplynutí platnosti prístup vypne.
+- Otázku na obrazovke pri režime 1 HelpDesk vynechať nevie, pri režime 0 ju smie pridať.
+- Čo to nerieši: na počítači s režimom 0 by ten, kto ovládne HelpDesk, spojenie nadviazať vedel.

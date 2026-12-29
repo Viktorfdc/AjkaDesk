@@ -117,7 +117,7 @@ class H(http.server.BaseHTTPRequestHandler):
         elif c:
             with open(c, "rb") as f: shutil.copyfileobj(f, s.wfile)
     def do_POST(s):
-        if s.path == "/ad?op=pristup": PR["volania"] = PR.get("volania", 0) + 1; return pristup(s)
+        if s.path == "/ad?op=pristup": return pristup(s)
         k, t, p = hd.odpoved(s.headers.get("X-Fdc-Kto"), s.headers.get("X-Fdc-Cas"), s.headers.get("X-Fdc-Podpis"), s.rfile.read(int(s.headers["Content-Length"])))
         s.send_response(k); s.send_header("X-Fdc-Podpis", p); s.send_header("Content-Length", str(len(t))); s.end_headers(); s.wfile.write(t)
 
@@ -239,88 +239,89 @@ try:
     hd.prikaz("zapni", "SK-001")
     beh(ok=False); cakaj("AjkaDesk znova beží aj po zmazaní služby", lambda: bezi("AjkaDesk")); rovnake(v1)
 
-    PRISTUP = os.environ.get("PRISTUP") == "ano"      # iba so strážcom zostaveným so značkou „pristup“
+    print("10. prístup technikov", flush=True)
     SL = "FDC AjkaDesk pristup"
-    if not PRISTUP:
-        print("10. vydanie bez prístupu technikov", flush=True)
-        PR["zapnuty"] = True; PR["odpoved"] = {"povol": True, "nastav": {"pristup": "p1", "heslo": "Jednorazove1HesloNaSkusku", "plati_s": 60}}
-        run("sc", "create", SL, "binPath=", '"%s" --sluzba' % (DIR / "AjkaDesk-strazca.exe"))      # zvyšok zo skoršej skúšky
-        beh(); time.sleep(8)
-        tvrd("službu prístupu zrušil a na pokyn sa nepýta", "1060" in run("sc", "query", SL, ok=False) and not PR.get("volania"))
-        tvrd("ručne sa spustiť nedá", subprocess.run([str(DIR / "AjkaDesk-strazca.exe"), "--sluzba"], capture_output=True, timeout=60).returncode == 1)
-        PR["zapnuty"] = False; PR["odpoved"] = {}; rovnake(v1)
-    if PRISTUP:
-        print("10. prístup technikov", flush=True)
-        posl = lambda: PR["otazky"][-1]
-        stav = lambda p, x: posl()["pristup"] == p and posl()["stav"] == x
-        volba = lambda m: (re.findall(r"(?m)^%s\s*=\s*(.*)$" % m, toml("AjkaDesk", "2")) or [""])[0].strip("'\"")
-        heslo = lambda: (re.findall(r"(?m)^password\s*=\s*(.*)$", toml("AjkaDesk")) or [""])[0].strip("'\"")
-        tvrd("služba prístupu beží a nič nezmenila", bezi(SL) and heslo() == PWD and not volba("approve-mode"))
-        # Priame spojenie iba na skúšku, aby sa dalo pripojiť z toho istého počítača.
-        exe("AjkaDesk", "--option", "direct-server", "Y"); exe("AjkaDesk", "--option", "direct-access-port", "21200"); time.sleep(5)
-        klienti = []
-        def klient(h):
-            klienti.append(subprocess.Popen([str(PF / "AjkaDesk/AjkaDesk.exe"), "--connect", "127.0.0.1:21200", "--password", h]))
-        def nastav(p, h, s=120): PR["odpoved"] = {"povol": True, "nastav": {"pristup": p, "heslo": h, "plati_s": s}}
-        PR["zapnuty"] = True; PR["odpoved"] = {"povol": True}
-        run("sc", "stop", SL); cakaj("služba prístupu stojí", lambda: "STOPPED" in run("sc", "query", SL)); run("sc", "start", SL)
-        cakaj("prístup zapnutý, trvalé heslo neplatí", lambda: posl()["povoleny"] and posl()["heslo"] == "ziadne" and heslo() == "" and volba("approve-mode") == "password" and bezi("AjkaDesk"))
-        J1, J2, J3 = ("Jednorazove%dHesloNaSkusku" % i for i in (1, 2, 3))
-        nastav("p1", J1, 20); cakaj("heslo je nastavené", lambda: stav("p1", "nastavene") and heslo())
-        cakaj("bez pripojenia vypršalo", lambda: stav("p1", "vyprsane") and heslo() == "", 40)
-        nastav("p2", J2); cakaj("druhé heslo", lambda: stav("p2", "nastavene"))
-        klient(J1); time.sleep(20)
-        tvrd("staré heslo nepustí", stav("p2", "nastavene") and not PR["udalosti"])
-        run("taskkill", "/F", "/T", "/PID", klienti[-1].pid, ok=False)
-        klient(J2)
-        cakaj("technik je pripojený a heslo zrušené", lambda: stav("p2", "pripojene") and heslo() == "", 60)
-        time.sleep(40); tvrd("spojenie trvá aj po zrušení hesla", stav("p2", "pripojene") and [u["druh"] for u in PR["udalosti"]] == ["zaciatok"])
-        PR["odpoved"] = {"odpoj": True}
-        cakaj("odpojenie", lambda: stav("p2", "zrusene"), 90); PR["odpoved"] = {}
-        cakaj("AjkaDesk po odpojení beží", lambda: bezi("AjkaDesk")); run("taskkill", "/F", "/PID", klienti[-1].pid, ok=False)
-        tvrd("koniec spojenia je v zázname", [u["druh"] for u in PR["udalosti"]] == ["zaciatok", "koniec"])
-        nastav("p3", J3); cakaj("tretie heslo", lambda: stav("p3", "nastavene"))
-        PR["odpoved"] = {}
-        # Tvrdý pád strážcu s platným heslom.
-        run("powershell", "-NoProfile", "-Command", "Stop-Process -Force -Id (Get-CimInstance Win32_Service -Filter \"Name='%s'\").ProcessId" % SL)
-        cakaj("po páde služba zvyšné heslo zrušila", lambda: stav("p3", "vyprsane") and heslo() == "", 60)
-        PR["odpoved"] = {"povol": False}
-        cakaj("vypnutie vrátilo pôvodné nastavenia", lambda: not posl()["povoleny"] and heslo() == PWD and not volba("approve-mode") and not volba("api-server"))
-        cakaj("AjkaDesk beží", lambda: bezi("AjkaDesk") and hodnota(toml("AjkaDesk"), "key_confirmed") == "true"); rovnake(v1)
-        vsetko = b"".join(p.read_bytes() for p in list(DIR.glob("*.txt")) + list(DIR.glob("*.json")))
-        tvrd("heslo nie je v zázname ani v súboroch strážcu", not any(x.encode() in vsetko for x in (J1, J2, J3)))
+    posl = lambda: PR["otazky"][-1]
+    stav = lambda p, x: posl()["pristup"] == p and posl()["stav"] == x
+    volba = lambda m: (re.findall(r"(?m)^%s\s*=\s*(.*)$" % m, toml("AjkaDesk", "2")) or [""])[0].strip("'\"")
+    heslo = lambda: (re.findall(r"(?m)^password\s*=\s*(.*)$", toml("AjkaDesk")) or [""])[0].strip("'\"")
+    tvrd("služba prístupu beží a nič nezmenila", bezi(SL) and heslo() == PWD and not volba("approve-mode"))
+    # Priame spojenie iba na skúšku, aby sa dalo pripojiť z toho istého počítača.
+    exe("AjkaDesk", "--option", "direct-server", "Y"); exe("AjkaDesk", "--option", "direct-access-port", "21200"); time.sleep(5)
+    klienti = []
+    def klient(h):
+        klienti.append(subprocess.Popen([str(PF / "AjkaDesk/AjkaDesk.exe"), "--connect", "127.0.0.1:21200", "--password", h]))
+    def nastav(p, h, s=120): PR["odpoved"] = {"povol": True, "nastav": {"pristup": p, "heslo": h, "plati_s": s}}
+    def povolenie(rezim, kluc=W / "k"):
+        """To, čo na skutočnom Macu robí mac/pristup.py."""
+        PR["cislo"] = PR.get("cislo", int(time.time())) + 1
+        m = json.dumps({"schema": 1, "cislo": PR["cislo"], "do": PR["cislo"] + 86400, "pocitace": {hashlib.sha256(("pristup|" + pc["id"]).encode()).hexdigest()[:32]: rezim}}).encode()
+        (W / "pm").write_bytes(b"AjkaDesk pristup v1\n" + m); run("openssl", "dgst", "-sha256", "-sign", kluc, "-out", W / "pp", W / "pm")
+        return {"m": base64.b64encode(m).decode(), "p": base64.b64encode((W / "pp").read_bytes()).decode()}
+    PR["zapnuty"] = True; PR["odpoved"] = {"povol": True}
+    run("sc", "stop", SL); cakaj("služba prístupu stojí", lambda: "STOPPED" in run("sc", "query", SL)); run("sc", "start", SL)
+    cakaj("bez povolenia z Macu to odmietol", lambda: "povolenie" in posl()["text"])
+    run("openssl", "genrsa", "-out", W / "cudzi", "3072"); PR["odpoved"] = {"povolenie": povolenie(0, W / "cudzi"), "povol": True, "nastav": {"pristup": "p0", "heslo": "X" * 24, "plati_s": 60}}
+    cakaj("povolenie s cudzím podpisom neprešlo", lambda: stav("p0", "chyba"))
+    tvrd("nič sa nezapľo a trvalé heslo ostalo", not posl()["povoleny"] and posl()["cislo"] == 0 and heslo() == PWD and not volba("approve-mode"))
+    PR["odpoved"] = {"povolenie": povolenie(0), "povol": True}
+    cakaj("prístup zapnutý, trvalé heslo neplatí", lambda: posl()["povoleny"] and posl()["heslo"] == "ziadne" and heslo() == "" and volba("approve-mode") == "password" and bezi("AjkaDesk"))
+    J1, J2, J3 = ("Jednorazove%dHesloNaSkusku" % i for i in (1, 2, 3))
+    nastav("p1", J1, 20); cakaj("heslo je nastavené", lambda: stav("p1", "nastavene") and heslo())
+    cakaj("bez pripojenia vypršalo", lambda: stav("p1", "vyprsane") and heslo() == "", 40)
+    nastav("p2", J2); cakaj("druhé heslo", lambda: stav("p2", "nastavene"))
+    klient(J1); time.sleep(20)
+    tvrd("staré heslo nepustí", stav("p2", "nastavene") and not PR["udalosti"])
+    run("taskkill", "/F", "/T", "/PID", klienti[-1].pid, ok=False)
+    klient(J2)
+    cakaj("technik je pripojený a heslo zrušené", lambda: stav("p2", "pripojene") and heslo() == "", 60)
+    time.sleep(40); tvrd("spojenie trvá aj po zrušení hesla", stav("p2", "pripojene") and [u["druh"] for u in PR["udalosti"]] == ["zaciatok"])
+    PR["odpoved"] = {"odpoj": True}
+    cakaj("odpojenie", lambda: stav("p2", "zrusene"), 90); PR["odpoved"] = {}
+    cakaj("AjkaDesk po odpojení beží", lambda: bezi("AjkaDesk")); run("taskkill", "/F", "/PID", klienti[-1].pid, ok=False)
+    tvrd("koniec spojenia je v zázname", [u["druh"] for u in PR["udalosti"]] == ["zaciatok", "koniec"])
+    nastav("p3", J3); cakaj("tretie heslo", lambda: stav("p3", "nastavene"))
+    PR["odpoved"] = {}
+    # Tvrdý pád strážcu s platným heslom.
+    run("powershell", "-NoProfile", "-Command", "Stop-Process -Force -Id (Get-CimInstance Win32_Service -Filter \"Name='%s'\").ProcessId" % SL)
+    cakaj("po páde služba zvyšné heslo zrušila", lambda: stav("p3", "vyprsane") and heslo() == "", 60)
+    PR["odpoved"] = {"povol": False}
+    cakaj("vypnutie vrátilo pôvodné nastavenia", lambda: not posl()["povoleny"] and heslo() == PWD and not volba("approve-mode") and not volba("api-server"))
+    cakaj("AjkaDesk beží", lambda: bezi("AjkaDesk") and hodnota(toml("AjkaDesk"), "key_confirmed") == "true"); rovnake(v1)
+    vsetko = b"".join(p.read_bytes() for p in list(DIR.glob("*.txt")) + list(DIR.glob("*.json")))
+    tvrd("heslo nie je v zázname ani v súboroch strážcu", not any(x.encode() in vsetko for x in (J1, J2, J3)))
 
-        print("11. trvalé heslo samo nezmizne ani pri TeamVieweri", flush=True)
-        w = W / "tv.exe"; shutil.copy(strazca, w)
-        run("sc", "create", "TeamViewer", "binPath=", '"%s" --sluzba' % w); shutil.copy(DIR / "nastavenie.json", W / "nastavenie.json"); run("sc", "start", "TeamViewer")
-        tvrd("náhradná služba beží", bezi("TeamViewer"))
-        beh(); tvrd("bez zapnutého prístupu heslo ostalo", heslo() == PWD)
-        run("sc", "stop", "TeamViewer", ok=False); run("sc", "delete", "TeamViewer", ok=False)
+    print("11. trvalé heslo samo nezmizne ani pri TeamVieweri", flush=True)
+    w = W / "tv.exe"; shutil.copy(strazca, w)
+    run("sc", "create", "TeamViewer", "binPath=", '"%s" --sluzba' % w); shutil.copy(DIR / "nastavenie.json", W / "nastavenie.json"); run("sc", "start", "TeamViewer")
+    tvrd("náhradná služba beží", bezi("TeamViewer"))
+    beh(); tvrd("bez zapnutého prístupu heslo ostalo", heslo() == PWD)
+    run("sc", "stop", "TeamViewer", ok=False); run("sc", "delete", "TeamViewer", ok=False)
 
-        print("12. súhlas na obrazovke", flush=True)
-        PR["odpoved"] = {"povol": True}; cakaj("prístup zapnutý", lambda: posl()["povoleny"] and posl()["heslo"] == "ziadne")
-        PR["odpoved"]["nastav"] = {"pristup": "p4", "heslo": J1, "plati_s": 60, "suhlas": "Skúšobný technik"}
-        time.sleep(12); tvrd("kým nikto neodpovie, heslo nie je", heslo() == "")
-        cakaj("bez odpovede sa nepripojí", lambda: stav("p4", "chyba") and heslo() == "", 90); print("  dôvod:", posl()["text"], flush=True)
-        PR["odpoved"]["nastav"] = {"pristup": "p5", "heslo": J2, "plati_s": 60, "suhlas": "Skúšobný technik"}
-        print("  ťuknutie na Áno:", run("powershell", "-NoProfile", "-Command", """
+    print("12. súhlas na obrazovke, nariaďuje ho povolenie z Macu, nie HelpDesk", flush=True)
+    PR["odpoved"] = {"povolenie": povolenie(1), "povol": True}; cakaj("nové povolenie prijaté", lambda: posl()["cislo"] == PR["cislo"]); cakaj("prístup zapnutý", lambda: posl()["povoleny"] and posl()["heslo"] == "ziadne")
+    PR["odpoved"]["nastav"] = {"pristup": "p4", "heslo": J1, "plati_s": 60}
+    time.sleep(12); tvrd("kým nikto neodpovie, heslo nie je", heslo() == "")
+    cakaj("bez odpovede sa nepripojí", lambda: stav("p4", "chyba") and heslo() == "", 90); print("  dôvod:", posl()["text"], flush=True)
+    PR["odpoved"]["nastav"] = {"pristup": "p5", "heslo": J2, "plati_s": 60, "suhlas": "Skúšobný technik"}
+    print("  ťuknutie na Áno:", run("powershell", "-NoProfile", "-Command", """
 Add-Type @'
 using System; using System.Runtime.InteropServices;
 public class O { [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); }
 '@
 for ($i=0; $i -lt 30; $i++) { $h=[O]::FindWindow('#32770', 'AjkaDesk: ' + 'vzdialen' + [char]0xE9 + ' pripojenie'); if ($h -ne 0) { [O]::PostMessage($h, 0x111, [IntPtr]6, [IntPtr]0); break }; Start-Sleep 1 }; $i""", ok=False), flush=True)
-        cakaj("odpoveď prišla", lambda: posl()["pristup"] == "p5" and posl()["stav"] in ("nastavene", "chyba"), 90)
-        print("  výsledok po ťuknutí:", posl()["stav"], posl()["text"], flush=True)
-        PR["odpoved"] = {"povol": False}
-        cakaj("prístup vypnutý", lambda: not posl()["povoleny"] and heslo() == PWD); PR["odpoved"] = {}
+    cakaj("odpoveď prišla", lambda: posl()["pristup"] == "p5" and posl()["stav"] in ("nastavene", "chyba"), 90)
+    print("  výsledok po ťuknutí:", posl()["stav"], posl()["text"], flush=True)
+    PR["odpoved"] = {"povolenie": povolenie(2), "povol": True}       # HelpDesk chce ďalej zapnuté, zákaz z Macu má prednosť
+    cakaj("zákaz z Macu prístup vypol", lambda: not posl()["povoleny"] and heslo() == PWD); PR["odpoved"] = {}
 
     print("13. nový kľúč počítača", flush=True)
-    pc["kluc"] = "08" * 32; PK = hm(A.odvod(pc["kluc"]), "pristup-v1"); s0 = (DIR / "stav.json").read_bytes()
-    if PRISTUP: n = len(PR["otazky"]); time.sleep(8); tvrd("so starým kľúčom sa neprihlási", len(PR["otazky"]) <= n + 1); n = len(PR["otazky"])
+    pc["kluc"] = "08" * 32; PK = hm(A.odvod(pc["kluc"]), "pristup-v1"); n = len(PR["otazky"]); s0 = (DIR / "stav.json").read_bytes()
+    time.sleep(8); tvrd("so starým kľúčom sa neprihlási", len(PR["otazky"]) <= n + 1); n = len(PR["otazky"])
     (W / "n.json").write_text(json.dumps({"helpdesk": "http://127.0.0.1:17462", "id": pc["id"], "kluc": A.odvod(pc["kluc"]).hex(), "server": "127.0.0.1"}))
     tvrd("opakovaná inštalácia pri bežiacej službe", run(strazca, "--instaluj", W / "n.json") == "ok" and (DIR / "stav.json").read_bytes() == s0)
-    if PRISTUP: cakaj("služba si nový kľúč prevzala sama", lambda: len(PR["otazky"]) > n)
+    cakaj("služba si nový kľúč prevzala sama", lambda: len(PR["otazky"]) > n)
     tvrd("strážca funguje a prechod sa neopakoval", beh()["vysledok"] == "ok"); rovnake(v1)
 
     print("14. ručný návrat na RustDesk", flush=True)

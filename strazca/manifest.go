@@ -87,14 +87,19 @@ func novsia(a, b string) bool {
 	return false
 }
 
-func over(manifest, podpis []byte, kluce []Kluc, zrusene map[string]bool) (Manifest, error) {
-	var m Manifest
-	h := sha256.Sum256(append([]byte(kontext), manifest...))
+// podpisal vráti odtlačok kľúča, ktorým je text podpísaný, alebo prázdny reťazec.
+func podpisal(hlavicka string, text, podpis []byte, kluce []Kluc, zrusene map[string]bool) (o string) {
+	h := sha256.Sum256(append([]byte(hlavicka), text...))
 	for _, k := range kluce {
 		if !zrusene[k.Odtlacok] && rsa.VerifyPKCS1v15(k.Verejny, crypto.SHA256, h[:], podpis) == nil {
-			m.PodpisalSo = k.Odtlacok
+			o = k.Odtlacok
 		}
 	}
+	return o
+}
+
+func over(manifest, podpis []byte, kluce []Kluc, zrusene map[string]bool) (Manifest, error) {
+	m := Manifest{PodpisalSo: podpisal(kontext, manifest, podpis, kluce, zrusene)}
 	if m.PodpisalSo == "" {
 		return Manifest{}, errors.New("podpis verzie nie je platný")
 	}
