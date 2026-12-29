@@ -420,13 +420,12 @@ func TestStiahnutie(t *testing.T) {
 	defer srv.Close()
 	kam := cesta(t.TempDir(), "a.msi")
 	m := platny("1.5.5-1")
-	m.Povod = srv.URL + "/"
-	if err := stiahniSubor(srv.URL, m, m.Msi, kam); err != nil {
+	if err := stiahniSubor(srv.URL, m.Msi, kam); err != nil {
 		t.Fatal(err)
 	}
 	telo = "zle"
 	os.Remove(kam)
-	if err := stiahniSubor(srv.URL, m, m.Msi, kam); err == nil {
+	if err := stiahniSubor(srv.URL, m.Msi, kam); err == nil {
 		t.Fatal("zlý odtlačok prešiel")
 	}
 	if _, err := os.Stat(kam); err == nil {
@@ -442,5 +441,10 @@ func TestToml(t *testing.T) {
 	}
 	if hodnotaToml("[options]\ncustom-rendezvous-server = 'FDCS2.ddns.net'\n", "custom-rendezvous-server") != "fdcs2.ddns.net" {
 		t.Fatal("server")
+	}
+	for _, n := range []string{"\n", "\r\n"} {
+		if z := bezZastavenia("[options]" + n + "stop-service = 'Y'" + n + "'stop-service' = \"Y\"" + n + "key = 'k'" + n); z != "[options]"+n+"key = 'k'"+n {
+			t.Fatalf("%q", z)
+		}
 	}
 }

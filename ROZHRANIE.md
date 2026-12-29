@@ -1,6 +1,6 @@
 # AjkaDesk: rozhranie pre DesktopInfo a HelpDesk
 
-Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslených údajoch. Na Windowse ani na FDCS2 zatiaľ nebežali. SHA-256 príde s prvým podpísaným vydaním.
+Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslených údajoch. Prechod, aktualizácia a návrat prešli na dočasnom Windowse na GitHube. Na skutočnom počítači ani na FDCS2 zatiaľ nebežali. SHA-256 príde s prvým podpísaným vydaním.
 
 ## Čo kto robí
 - **GitHub** zostaví AjkaDesk z oficiálneho vydania RustDesku. Podpisový kľúč nemá.
@@ -10,7 +10,7 @@ Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslen
 - **DesktopInfo** strážcu iba nainštaluje a zobrazuje ID.
 
 ## DesktopInfo
-1. Stiahne `AjkaDesk-strazca.exe` (`GET /ad/<sha256>` na HelpDesku, potom GitHub) a overí SHA-256 zapísaný v podpísanom DesktopInfo. Strážca sa potom aktualizuje sám, takže tento odtlačok sa v DesktopInfo meniť nemusí. Stará verzia sa po inštalácii vymení za novú.
+1. Stiahne `AjkaDesk-strazca.exe` iba z HelpDesku (`GET /ad/<sha256>`) a overí SHA-256 zapísaný v podpísanom DesktopInfo. Strážca sa potom aktualizuje sám, takže tento odtlačok sa v DesktopInfo meniť nemusí. Stará verzia sa po inštalácii vymení za novú.
 2. Do priečinka, kam píšu iba správcovia, zapíše `nastavenie.json` a po inštalácii ho zmaže:
    `{"helpdesk":"http://fdcs2.ddns.net:17462","id":"<ID počítača z HelpDesku, 32 hex>","kluc":"<hex>","server":"fdcs2.ddns.net"}`
    `kluc = hex(HMAC-SHA256(kľúč počítača ako 32 bajtov, "ajkadesk"))`. Pôvodný kľúč počítača strážca nedostane.
@@ -29,6 +29,8 @@ Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslen
 - Nový počítač bez RustDesku: DesktopInfo nainštaluje RustDesk ako doteraz a strážcu. Tak má počítač prístup hneď a prechod prebehne sám.
 
 **AjkaDesk po prechode:** `C:\Program Files\AjkaDesk\AjkaDesk.exe`, služba `AjkaDesk`, nastavenia `C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\AjkaDesk\config\AjkaDesk.toml` a `AjkaDesk2.toml`. `--get-id` a `--option` fungujú ako v RustDesku. Starý RustDesk ostane 14 dní nainštalovaný so službou „zakázané“, potom ho strážca odinštaluje. ID preto čítaj najprv z AjkaDesku, keď beží jeho služba, inak z RustDesku.
+
+**Zastavená služba RustDesku:** keď niekto v okne RustDesku klikne na „Zastaviť službu“, RustDesk službu zmaže a zapíše si `stop-service`. Strážca ho aj tak spozná podľa programu a nastavení, prenesie ID a heslo a AjkaDesk po inštalácii beží. RustDesk vypne, neodinštaluje ho. Pri návrate RustDesk spustí, aj keď predtým nebežal. Rovnako obnoví službu AjkaDesk, keď ju niekto zastaví.
 
 **RustDesk inej firmy:** strážca porovná `custom-rendezvous-server` v `RustDesk2.toml` služby so `server` z nastavenia. Keď je iný alebo prázdny, nič nemení a hlási `cudzi`. Počítač dostane AjkaDesk iba vtedy, keď RustDesk nemá vôbec alebo má náš server.
 
@@ -52,6 +54,7 @@ Strážca pošle: `{"verzia","vysledok","text","rustdesk","strazca","zla","predo
 
 - Prázdny `manifest` = nič nové alebo zastavené. Zastavenie teda platí najneskôr pri ďalšom behu, do hodiny. Rozbehnutú výmenu strážca dokončí alebo vráti.
 - `navrat_z`: kto má práve túto verziu, vráti sa na svoju predošlú, pri prvej verzii na RustDesk.
+- Inštalačku aj nového strážcu berie počítač iba z HelpDesku (`GET /ad/<sha256>`), GitHub nepozná. Podpis manifestu a odtlačok súboru overí znova sám. Z GitHubu sťahuje iba HelpDesk.
 - Bez platnej odpovede sa nič nemení, strážca iba drží službu AjkaDesk spustenú.
 
 | `vysledok` | Význam |

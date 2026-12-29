@@ -91,11 +91,10 @@ class H(http.server.BaseHTTPRequestHandler):
 
 
 threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 17462), H).serve_forever, daemon=True).start()
-os.environ["AJKADESK_SKUSKA_KLUC"] = str(W / "v.pem")
+shutil.copy(W / "v.pem", r"C:\ajkadesk-skuska.pem")
 (W / "n.json").write_text(json.dumps({"helpdesk": "http://127.0.0.1:17462", "id": pc["id"], "kluc": A.odvod(pc["kluc"]).hex(), "server": "127.0.0.1"}))
 tvrd("strážca sa nainštaloval", run(strazca, "--instaluj", W / "n.json") == "ok")
 tvrd("úloha existuje", "FDC AjkaDesk strazca" in run("schtasks", "/Query", "/TN", "FDC AjkaDesk strazca"))
-run("schtasks", "/Change", "/TN", "FDC AjkaDesk strazca", "/DISABLE")     # v skúške behy spúšťame sami
 
 
 def vydaj(v, msi):
@@ -108,7 +107,16 @@ def vydaj(v, msi):
 
 
 def beh(ok=True):
-    o = run(DIR / "AjkaDesk-strazca.exe", "--beh", ok=ok, t=1500)
+    # Cez naplánovanú úlohu, teda pod účtom SYSTEM ako na skutočnom počítači.
+    ul = lambda p: run("powershell", "-NoProfile", "-Command", "(Get-ScheduledTask 'FDC AjkaDesk strazca' | Get-ScheduledTaskInfo)." + p + "; (Get-ScheduledTask 'FDC AjkaDesk strazca').State").split()
+    run("schtasks", "/Run", "/TN", "FDC AjkaDesk strazca")
+    k = time.time() + 1500
+    time.sleep(2)
+    while (x := ul("LastTaskResult"))[-1] != "Ready":
+        if time.time() > k: raise SystemExit("⛔ strážca neskončil: %s" % x)
+        time.sleep(3)
+    o = "kód " + x[0]
+    if ok and x[0] != "0": print((DIR / "zaznam.txt").read_text(encoding="utf-8")); raise SystemExit("⛔ strážca skončil s kódom " + x[0])
     st = json.loads((DIR / "stav.json").read_text(encoding="utf-8"))
     print("  stav:", st.get("verzia"), st["vysledok"], st.get("text", ""), o, flush=True)
     return st
@@ -120,16 +128,49 @@ def rovnake(v):
     t = toml("AjkaDesk")
     tvrd("server ho prijal", hodnota(t, "key_confirmed") == "true")
     tvrd("trvalé heslo ostalo", hodnota(t, "password") == PWD and hodnota(t, "salt") == SALT)
-    tvrd("RustDesk je vypnutý", not bezi("RustDesk") and "DISABLED" in run("sc", "qc", "RustDesk"))
+    tvrd("RustDesk je vypnutý, ale nainštalovaný", not bezi("RustDesk") and (PF / "RustDesk/RustDesk.exe").exists())
+
+
+def snimky():
+    """Skutočný vzhľad na kontrolu človekom: plocha, zoznam programov, okno."""
+    ps = lambda x: run("powershell", "-NoProfile", "-Command", x, ok=False)
+    v = W / "snimky"; v.mkdir()
+    def fot(n):
+        time.sleep(8)
+        print("  snímka", n, ps("Add-Type -A System.Windows.Forms,System.Drawing; $r=[Windows.Forms.SystemInformation]::VirtualScreen; $b=New-Object Drawing.Bitmap $r.Width,$r.Height; "
+              "[Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size); $b.Save('%s')" % (v / (n + ".png"))), flush=True)
+    ps("Set-DisplayResolution -Width 1920 -Height 1080 -Force")
+    # Jazyk okna je v nastaveniach používateľa.
+    c = Path(os.environ["APPDATA"]) / "AjkaDesk/config"; c.mkdir(parents=True, exist_ok=True)
+    run("taskkill", "/F", "/IM", "AjkaDesk.exe", ok=False)
+    (c / "AjkaDesk_local.toml").write_text("[options]\nlang = 'sk'\n", encoding="utf-8")
+    run("sc", "start", "AjkaDesk", ok=False)
+    ps("(New-Object -ComObject Shell.Application).MinimizeAll()"); fot("plocha")
+    subprocess.Popen(["control.exe", "appwiz.cpl"]); fot("programy")
+    subprocess.Popen([str(PF / "AjkaDesk/AjkaDesk.exe")]); time.sleep(15); fot("okno")
+
+
+def zastav_v_okne(p):
+    """To isté, čo spraví „Zastaviť službu“ v okne: služba sa zmaže a v nastaveniach ostane stop-service."""
+    exe(p, "--option", "stop-service", "Y", ok=False); time.sleep(3)
+    exe(p, "--uninstall-service", ok=False)
+    run("sc", "stop", p, ok=False); time.sleep(3); run("sc", "delete", p, ok=False)
+    run("taskkill", "/F", "/IM", p + ".exe", ok=False); time.sleep(2)
+    c = NAST / p / "config" / (p + "2.toml")
+    t = c.read_text(encoding="utf-8")
+    if "stop-service" not in t: c.write_text(t.replace("[options]", "[options]\nstop-service = 'Y'"), encoding="utf-8")
+    tvrd("služba %s je zmazaná" % p, "1060" in run("sc", "query", p, ok=False) and "stop-service" in c.read_text(encoding="utf-8"))
 
 
 try:
+    zastav_v_okne("RustDesk")
     print("4. pokazený prvý AjkaDesk: RustDesk musí ostať", flush=True)
     zly = W / "zly.msi"; zly.write_bytes(b"toto nie je instalacka" * 1000)
     vydaj("0.0.1-1", zly)
     st = beh(ok=False)
     tvrd("vrátil sa", st["vysledok"] == "vratene")
     cakaj("RustDesk znova beží", lambda: bezi("RustDesk") and exe("RustDesk", "--get-id") == ID)
+    zastav_v_okne("RustDesk")
 
     print("5. prechod na AjkaDesk", flush=True)
     v1, v2 = tag + "-1", tag + "-2"
@@ -153,7 +194,13 @@ try:
     print("9. zastavená služba", flush=True)
     run("sc", "stop", "AjkaDesk", ok=False); time.sleep(8)
     beh(ok=False); cakaj("AjkaDesk znova beží", lambda: bezi("AjkaDesk"))
+    zastav_v_okne("AjkaDesk")
+    beh(ok=False); cakaj("AjkaDesk znova beží aj po zmazaní služby", lambda: bezi("AjkaDesk")); rovnake(v1)
     print("✅ všetko prešlo", flush=True)
+    try:
+        snimky()
+    except (Exception, SystemExit) as e:
+        print("snímky sa nepodarili:", e, flush=True)
 finally:
     z = DIR / "zaznam.txt"
     if z.exists(): print(z.read_text(encoding="utf-8"))

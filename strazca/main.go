@@ -55,7 +55,7 @@ func beh(dir string) error {
 	}
 	uloz := func() error { return ulozJSON(cesta(dir, "stav.json"), st) }
 	p := novyPocitac(n, dir)
-	s := &Strazca{p: p, dir: dir, stav: st, uloz: uloz, stiahni: func(m Manifest, f Subor, kam string) error { return stiahniSubor(n.HelpDesk, m, f, kam) }}
+	s := &Strazca{p: p, dir: dir, stav: st, uloz: uloz, stiahni: func(m Manifest, f Subor, kam string) error { return stiahniSubor(n.HelpDesk, f, kam) }}
 	ja := vlastnyOdtlacok()
 	if err := s.Obnova(); err != nil {
 		zapis(dir, "obnova: "+err.Error())

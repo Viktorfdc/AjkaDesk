@@ -131,7 +131,16 @@ func (p *pocitac) Zastav(program string) error {
 	return errors.New(program + " sa nedá ukončiť")
 }
 
+// Spusti službu aj vtedy, keď ju niekto v okne programu zastavil. RustDesk ju vtedy celú zmaže a zapíše si stop-service.
 func (p *pocitac) Spusti(program string) error {
+	if err := zrusZastavenie(program); err != nil {
+		return err
+	}
+	if _, _, err := stavSluzby(program); nieJeSluzba(err) {
+		if err := vytvorSluzbu(program); err != nil {
+			return err
+		}
+	}
 	return sluzba(program, func(s *mgr.Service) error {
 		q, err := s.Query()
 		if err != nil {
@@ -155,6 +164,38 @@ func (p *pocitac) Spusti(program string) error {
 	})
 }
 
+func zrusZastavenie(program string) error {
+	c := filepath.Join(nastavenia(program), program+"2.toml")
+	b, err := os.ReadFile(c)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if t := bezZastavenia(string(b)); t != string(b) {
+		return os.WriteFile(c, []byte(t), 0o600)
+	}
+	return nil
+}
+
+// vytvorSluzbu rovnako ako inštalačka.
+func vytvorSluzbu(program string) error {
+	if _, err := os.Stat(exe(program)); err != nil {
+		return err
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.CreateService(program, exe(program), mgr.Config{StartType: mgr.StartAutomatic, DisplayName: program + " Service"}, "--service")
+	if err != nil {
+		return fmt.Errorf("vytvorenie služby %s: %w", program, err)
+	}
+	return s.Close()
+}
+
 func nastavStart(meno string, typ uint32) error {
 	return sluzba(meno, func(s *mgr.Service) error {
 		c, err := s.Config()
@@ -166,8 +207,14 @@ func nastavStart(meno string, typ uint32) error {
 	})
 }
 
+// Značka hovorí, že RustDesk sme vypli my. Služba sama to nepovie, vypnúť alebo zmazať ju mohol aj používateľ.
+func (p *pocitac) znacka() string { return cesta(p.dir, "rustdesk-vypnuty") }
+
 func (p *pocitac) VypniRustDesk() error {
-	if err := nastavStart("RustDesk", mgr.StartDisabled); err != nil {
+	if err := os.WriteFile(p.znacka(), nil, 0o600); err != nil {
+		return err
+	}
+	if err := nastavStart("RustDesk", mgr.StartDisabled); err != nil && !nieJeSluzba(err) {
 		return err
 	}
 	l := listaRustDesku()
@@ -177,12 +224,19 @@ func (p *pocitac) VypniRustDesk() error {
 	return p.Zastav("RustDesk")
 }
 
+// ZapniRustDesk ho pri návrate spustí, aj keď predtým nebežal, aby počítač neostal bez prístupu.
 func (p *pocitac) ZapniRustDesk() error {
-	if err := nastavStart("RustDesk", mgr.StartAutomatic); err != nil {
+	if err := nastavStart("RustDesk", mgr.StartAutomatic); err != nil && !nieJeSluzba(err) {
 		return err
 	}
 	os.Rename(cesta(p.dir, "RustDesk Tray.lnk"), listaRustDesku())
-	return p.Spusti("RustDesk")
+	if err := p.Spusti("RustDesk"); err != nil {
+		return err
+	}
+	if err := os.Remove(p.znacka()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func listaRustDesku() string {
@@ -242,11 +296,10 @@ func (p *pocitac) AjkaDesk() (string, bool) {
 }
 
 func (p *pocitac) RustDesk() StavRustDesk {
-	_, start, err := stavSluzby("RustDesk")
-	if err != nil {
+	if _, err := os.Stat(exe("RustDesk")); err != nil {
 		return ZiadnyRustDesk
 	}
-	if start == mgr.StartDisabled {
+	if _, err := os.Stat(p.znacka()); err == nil {
 		return VypnutyRustDesk
 	}
 	b, _ := os.ReadFile(filepath.Join(nastavenia("RustDesk"), "RustDesk2.toml"))
@@ -410,7 +463,10 @@ func msiexec(arg ...string) error {
 
 func (p *pocitac) Instaluj(msi string) error {
 	l := cesta(p.dir, "instalacia.txt")
-	return msiexec("/i", msi, "/qn", "/norestart", "/l*", l)
+	if err := msiexec("/i", msi, "/qn", "/norestart", "/l*", l); err != nil {
+		return err
+	}
+	return p.Spusti("AjkaDesk")
 }
 
 func (p *pocitac) Odinstaluj(msi string) error {
@@ -445,6 +501,9 @@ func odstran(nazov string) error {
 func (p *pocitac) OdstranRustDesk() error {
 	err := odstran("RustDesk")
 	os.Remove(cesta(p.dir, "RustDesk Tray.lnk"))
+	if err == nil {
+		os.Remove(p.znacka())
+	}
 	if e := p.Spusti("AjkaDesk"); err == nil {
 		err = e
 	}

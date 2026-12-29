@@ -1,13 +1,12 @@
 """Vyrobí ikony z obrázka Ajky. Tvár sa neupravuje, iba oreže do kruhu a zmenší.
-Do 24 px tvár čitateľná nie je, preto je tam písmeno A na farbe programu.
+Iba ikona pri hodinách (16 px) má písmeno A na farbe programu, tvár by tam čitateľná nebola.
 python3 ikony.py OBRAZOK VYSTUP FARBA"""
-import struct, sys
+import base64, struct, sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 VYREZ = (70, 0, 570, 500)       # tvár v obrázku 640 x 640
 PISMO = str(Path(__file__).parent / "pismo/DejaVuSans-Bold.ttf")   # vlastná kópia, na Windowse nie je
-PISMENO_DO = 24
 
 
 def kruh(obr, n):
@@ -30,8 +29,8 @@ def pismeno(n, farba):
     return o.resize((n, n), Image.LANCZOS)
 
 
-def ico(cesta, obr, farba, velkosti):
-    o = [pismeno(n, farba) if n <= PISMENO_DO else kruh(obr, n) for n in velkosti]
+def ico(cesta, obr, velkosti):
+    o = [kruh(obr, n) for n in velkosti]
     o[-1].save(cesta, format="ICO", sizes=[(n, n) for n in velkosti], append_images=o[:-1])
 
 
@@ -46,13 +45,15 @@ def ico_bmp(cesta, o):
 def main():
     obr, von, farba = Image.open(sys.argv[1]).convert("RGB"), Path(sys.argv[2]), sys.argv[3]
     von.mkdir(parents=True, exist_ok=True)
-    ico(von / "icon.ico", obr, farba, [16, 20, 24, 32, 40, 48, 64, 96, 128, 256])
+    ico(von / "icon.ico", obr, [16, 20, 24, 32, 40, 48, 64, 96, 128, 256])
     # Ikona pri hodinách má v RustDesku jedinú veľkosť 32 px a Windows ju zmenší na 16 až 24, preto písmeno.
     ico_bmp(von / "tray-icon.ico", pismeno(32, farba))
     kruh(obr, 500).save(von / "icon.png")
     for n in (32, 64, 128, 256):
         kruh(obr, n).save(von / ("%d.png" % n))
     kruh(obr, 240).save(von / "logo.png")
+    # Náhradné logo okna, v RustDesku modré.
+    (von / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 128 128"><image width="128" height="128" xlink:href="data:image/png;base64,%s"/></svg>\n' % base64.b64encode((von / "128.png").read_bytes()).decode())
 
 
 main()

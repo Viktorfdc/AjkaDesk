@@ -56,6 +56,8 @@ def uprav(koren, n):
     for s in ("accent = Color(0xFF0071FF)", "accent50 = Color(0x770071FF)", "accent80 = Color(0xAA0071FF)", "idColor = Color(0xFF00B6F0)", "button = Color(0xFF2C8CFF)"):
         zamen(koren, d, s, re.sub(r"0x(..).{6}", lambda m: "0x" + m[1] + f, s))
     zamen(koren, d, "return Color(0xFF2C8CFF);", "return Color(0xFF%s);" % f)
+    zamen(koren, d, "  return Image.asset('assets/icon.png',\n", "  return Image.asset('assets/icon.png',\n      filterQuality: FilterQuality.medium,\n")
+    zamen(koren, "flutter/lib/desktop/pages/desktop_setting_page.dart", "Color(0xFF2c8cff)", "Color(0xFF%s)" % f)
     zamen(koren, "flutter/lib/desktop/pages/server_page.dart", "Color(0xff0071ff)", "Color(0xff%s)" % f.lower())
     zamen(koren, "flutter/lib/desktop/widgets/tabbar_widget.dart", '"RustDesk",', '"%s",' % nazov)
     # Údaje v súboroch Windows. Autorské práva pôvodného autora sa nemenia.
@@ -76,7 +78,7 @@ def uprav(koren, n):
             if not (koren / k).is_file():
                 raise Nesedi("chýba " + k)
             shutil.copy(ik / z, koren / k)
-    for z in ("icon.png", "logo.png", "icon.ico"):
+    for z in ("icon.png", "logo.png", "icon.ico", "icon.svg"):
         shutil.copy(ik / z, koren / "flutter/assets" / z)
     shutil.rmtree(ik)
 

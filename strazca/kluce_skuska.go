@@ -8,7 +8,7 @@ import "os"
 const zdrojVydani = "https://github.com/Viktorfdc/AjkaDesk/releases/download/"
 
 func doverovane() []Kluc {
-	b, err := os.ReadFile(os.Getenv("AJKADESK_SKUSKA_KLUC"))
+	b, err := os.ReadFile(`C:\ajkadesk-skuska.pem`)
 	if err != nil {
 		return nil
 	}

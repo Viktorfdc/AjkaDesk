@@ -144,21 +144,13 @@ func overSubor(cesta, sha string, velkost int64) error {
 	return nil
 }
 
-// stiahniSubor skúsi HelpDesk, potom GitHub. Rozhoduje iba odtlačok z podpísaného manifestu.
-func stiahniSubor(helpdesk string, m Manifest, s Subor, kam string) error {
+// stiahniSubor berie súbory iba z HelpDesku na našom serveri, nikdy z GitHubu. Rozhoduje odtlačok z podpísaného manifestu.
+func stiahniSubor(helpdesk string, s Subor, kam string) error {
 	if overSubor(kam, s.Sha256, s.Velkost) == nil {
 		return nil
 	}
 	c := &http.Client{Timeout: 30 * time.Minute}
-	var chyby []error
-	for _, u := range []string{strings.TrimRight(helpdesk, "/") + "/ad/" + s.Sha256, m.Povod + s.Meno} {
-		if err := stiahniZ(c, u, s, kam); err != nil {
-			chyby = append(chyby, err)
-			continue
-		}
-		return nil
-	}
-	return errors.Join(chyby...)
+	return stiahniZ(c, strings.TrimRight(helpdesk, "/")+"/ad/"+s.Sha256, s, kam)
 }
 
 func stiahniZ(c *http.Client, u string, s Subor, kam string) error {
