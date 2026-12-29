@@ -127,8 +127,18 @@ jobs:
         with: { name: most, path: rd }
       - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
         with: { version: "${{ env.LLVM_VERSION }}" }
+      - name: Náhrada za unzip, ktorý na Windowse GitHubu chýba
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/prikazy"
+          printf '%s\n' '#!/bin/bash' '# unzip -q -o SUBOR -d PRIECINOK' 'set -e' '[ "$1 $2 $4" = "-q -o -d" ]' 'mkdir -p "$5"' '/c/Windows/System32/tar.exe -xf "$(cygpath -w "$3")" -C "$(cygpath -w "$5")"' > "$RUNNER_TEMP/prikazy/unzip"
+          chmod +x "$RUNNER_TEMP/prikazy/unzip"
+          cygpath -w "$RUNNER_TEMP/prikazy" >> "$GITHUB_PATH"
       - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with: { channel: stable, flutter-version: "${{ env.FLUTTER_VERSION }}", architecture: x64 }
+      - name: Je Flutter na mieste
+        shell: bash
+        run: flutter --version
       - name: Flutter od RustDesku
         working-directory: rd
         shell: pwsh
