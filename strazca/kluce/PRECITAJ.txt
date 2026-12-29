@@ -1,0 +1,1 @@
+Sem prídu hlavny.pem a zalozny.pem, vyrobí ich mac/kluce.sh. Iba verejné kľúče.

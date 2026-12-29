@@ -1,0 +1,71 @@
+# AjkaDesk: rozhranie pre DesktopInfo a HelpDesk
+
+Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslených údajoch. Na Windowse ani na FDCS2 zatiaľ nebežali. SHA-256 príde s prvým podpísaným vydaním.
+
+## Čo kto robí
+- **GitHub** zostaví AjkaDesk z oficiálneho vydania RustDesku. Podpisový kľúč nemá.
+- **Mac** overí pôvod a podpíše manifest. To je jediný krok človeka pri novej verzii.
+- **HelpDesk** overí podpis a pustí verziu postupne: skúšobný počítač, 3 počítače, desatina, všetky. Pri chybe zastaví.
+- **Strážca** (`AjkaDesk-strazca.exe`) na počítači urobí prechod z RustDesku, aktualizáciu, kontrolu a návrat.
+- **DesktopInfo** strážcu iba nainštaluje a zobrazuje ID.
+
+## DesktopInfo
+1. Stiahne `AjkaDesk-strazca.exe` (`GET /ad/<sha256>` na HelpDesku, potom GitHub) a overí SHA-256 zapísaný v podpísanom DesktopInfo. Strážca sa potom aktualizuje sám, takže tento odtlačok sa v DesktopInfo meniť nemusí. Stará verzia sa po inštalácii vymení za novú.
+2. Do priečinka, kam píšu iba správcovia, zapíše `nastavenie.json` a po inštalácii ho zmaže:
+   `{"helpdesk":"http://fdcs2.ddns.net:17462","id":"<ID počítača z HelpDesku, 32 hex>","kluc":"<hex>","server":"fdcs2.ddns.net"}`
+   `kluc = hex(HMAC-SHA256(kľúč počítača ako 32 bajtov, "ajkadesk"))`. Pôvodný kľúč počítača strážca nedostane.
+3. Ako správca alebo SYSTEM spustí `AjkaDesk-strazca.exe --instaluj <cesta k nastavenie.json>`. Okno neukáže nič. Opakovanie nevadí, iba prepíše nastavenie.
+
+| Príkaz | Návratový kód |
+|---|---|
+| `--instaluj SUBOR` | 0 = nainštalovaný, vypíše `ok`. 1 = chyba, text je na chybovom výstupe (nie je správca, zlé nastavenie, procesor ARM, starý Windows). 2 = chýba príkaz |
+| `--beh` | 0 = v poriadku alebo odložené, 1 = chyba, podrobnosti v `zaznam.txt`. Spúšťa ho naplánovaná úloha |
+| `--stav` | 0 a jeden riadok JSON (`verzia`, `vysledok`, `text`), iba ako správca |
+| `--odinstaluj` | 0 = úloha zrušená, AjkaDesk ostáva |
+
+- Inštaluje sa do `C:\Program Files\FDC AjkaDesk`, čítať ho smie iba SYSTEM a správcovia. Úloha „FDC AjkaDesk strazca“ beží pod SYSTEM každú hodinu a 5 minút po štarte.
+- `--instaluj` sám AjkaDesk nenainštaluje. Urobí to prvý beh po tom, čo HelpDesk počítaču verziu pridelí. Dovtedy ostáva RustDesk.
+- DesktopInfo nesmie RustDesk vypínať, odinštalovať ani znova inštalovať, keď je nainštalovaný strážca. Inak by sa pobili.
+- Nový počítač bez RustDesku: DesktopInfo nainštaluje RustDesk ako doteraz a strážcu. Tak má počítač prístup hneď a prechod prebehne sám.
+
+**AjkaDesk po prechode:** `C:\Program Files\AjkaDesk\AjkaDesk.exe`, služba `AjkaDesk`, nastavenia `C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\AjkaDesk\config\AjkaDesk.toml` a `AjkaDesk2.toml`. `--get-id` a `--option` fungujú ako v RustDesku. Starý RustDesk ostane 14 dní nainštalovaný so službou „zakázané“, potom ho strážca odinštaluje. ID preto čítaj najprv z AjkaDesku, keď beží jeho služba, inak z RustDesku.
+
+**RustDesk inej firmy:** strážca porovná `custom-rendezvous-server` v `RustDesk2.toml` služby so `server` z nastavenia. Keď je iný alebo prázdny, nič nemení a hlási `cudzi`. Počítač dostane AjkaDesk iba vtedy, keď RustDesk nemá vôbec alebo má náš server.
+
+## HelpDesk
+Hotový modul je `helpdesk/ajkadesk.py` (iba štandardný Python). Pripojenie:
+
+- `a = AjkaDesk(DATA/"ajkadesk", [hlavny_pem, zalozny_pem], pocitace, posli)`; `pocitace()` vráti `[{"id","kod","nazov","kluc","server"}]` aktívnych počítačov, `posli(text, [(nápis, príkaz)])` pošle správu do FDC – HelpDesk.
+- `POST /ad?op=plan`: `kod, telo, podpis = a.odpoved(X-Fdc-Kto, X-Fdc-Cas, X-Fdc-Podpis, telo)`, podpis vrátiť v hlavičke `X-Fdc-Podpis`.
+- `GET /ad/<sha256>`: súbor z `a.subor(sha)`, inak 404. Použiť rovnaké obmedzenie naraz stiahnutí ako pri `/s/`.
+- Nový podpísaný balík z Macu: `a.prijmi_vydanie(manifest, podpis)`, potom vo vlákne `a.stiahni()`. Tvar balíka: `FDCAJKADESK1\n` + podpis v base64 + `\n` + manifest.
+- Raz za minútu `a.tik()`. Raz denne `a.strazi(verzia, čas_vydania)` podľa najnovšieho vydania RustDesku na GitHube.
+- Tlačidlá a príkazy: `a.prikaz("zastav" | "pokracuj" | "navrat" | "povol" | "dalej" | "stav")`, `/ajkadesk skusobny KÓD` je `a.prikaz("skusobny", KÓD)`. Prijať iba od Viktora.
+
+**Človek pri novej verzii v HelpDesku neťuká.** Súhlasom je podpis na Macu. Iba pri prvej verzii sa HelpDesk po skúške opýta, či smie ísť k zákazníkom. Tlačidlo Zastaviť je pri každej správe.
+
+### Otázka a odpoveď
+Podpis otázky: `hex(HMAC(kľúč, "plan|"+id+"|"+čas+"|"+hex(SHA256(telo))))`. Podpis odpovede: `hex(HMAC(kľúč, "odpoved|"+podpis otázky+"|"+hex(SHA256(telo))))`. Kľúč je ten odvodený.
+
+Strážca pošle: `{"verzia","vysledok","text","rustdesk","strazca","zla","predosla","windows"}`, dostane `{"manifest": base64, "podpis": base64, "navrat_z": "1.5.6-1"}`.
+
+- Prázdny `manifest` = nič nové alebo zastavené. Zastavenie teda platí najneskôr pri ďalšom behu, do hodiny. Rozbehnutú výmenu strážca dokončí alebo vráti.
+- `navrat_z`: kto má práve túto verziu, vráti sa na svoju predošlú, pri prvej verzii na RustDesk.
+- Bez platnej odpovede sa nič nemení, strážca iba drží službu AjkaDesk spustenú.
+
+| `vysledok` | Význam |
+|---|---|
+| `ok`, `aktualizovane`, `opravene` | beží; práve aktualizovaný; služba nebežala a strážca ju spustil |
+| `odlozene` | niekto je pripojený, server nie je dostupný alebo program nevrátil ID, skúsi sa o hodinu |
+| `stiahnutie` | súbor sa nedá stiahnuť alebo ho zmazal antivírus |
+| `vratene`, `zlyhala` | verzia `zla` neprešla a počítač je na predošlom stave; po dvoch pokusoch ju už neskúša |
+| `navrat_zlyhal` | nepodarila sa ani výmena, ani návrat, treba sa pozrieť |
+| `nebezi` | AjkaDesk nebeží a nejde spustiť |
+| `cudzi`, `caka` | RustDesk inej firmy; ešte nemá pridelenú verziu |
+
+`rustdesk`: `ziadny`, `nas`, `cudzi`, `vypnuty`.
+
+## Podpísaný manifest
+`{"schema":1,"verzia":"1.5.5-1","commit":"…","msi":{"meno","velkost","sha256"},"strazca":{"meno","velkost","sha256"},"povod":"https://github.com/Viktorfdc/AjkaDesk/releases/download/v1.5.5-1/","zrus_kluce":[]}`
+
+Podpis je RSA 3072, PKCS#1 v1.5, SHA-256 nad `"AjkaDesk manifest v1\n"` + presné bajty manifestu. Pokrýva teda názov programu aj číslo verzie. Počítač prijme iba platný podpis a verziu, ktorá nie je staršia ako najvyššia, ktorú už mal.
