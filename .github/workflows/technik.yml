@@ -1,0 +1,51 @@
+name: Okno technika
+# Zostaví FDC Technik pre Windows a Mac. Nič nezverejňuje, súbory sú iba v prílohe behu.
+on:
+  push:
+    branches: [claude/okno-technika]
+permissions:
+  contents: read
+jobs:
+  zostav:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false }
+      - name: Skúšky Macu
+        run: python3 mac/test_podpis.py && python3 mac/test_pristup.py
+      - name: Skúšky a zostavenie
+        run: |
+          python3 -m pip install --quiet --break-system-packages "pillow==11.3.0"
+          go install github.com/tc-hib/go-winres@v0.3.3
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          (cd strazca && go vet ./... && go test ./...)
+          bash strazca/technik/balik/zostav.sh von
+          (cd von && sha256sum *.zip)
+      - uses: actions/upload-artifact@v4
+        with: { name: okno-technika, path: von/*.zip }
+  windows:
+    needs: [zostav]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with: { name: okno-technika }
+      - name: Spustí sa a otvorí stránku
+        shell: pwsh
+        run: |
+          Expand-Archive FDC-Technik-Windows.zip .
+          Start-Process .\FDC-Technik.exe -ArgumentList '--ticho'; Start-Sleep 8
+          $l = Get-Content "$env:APPDATA\FDC Technik\okno.txt"
+          $r = Invoke-WebRequest $l -UseBasicParsing
+          "odpoveď $($r.StatusCode), dĺžka $($r.Content.Length)"
+          try { Invoke-WebRequest ($l -replace '\?t=.*','?t=zle') -UseBasicParsing; exit 1 } catch { "zlý kľúč odmietnutý" }
+  mac:
+    needs: [zostav]
+    runs-on: macos-15
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with: { name: okno-technika }
+      - name: Spustí sa a otvorí stránku
+        run: |
+          unzip -q FDC-Technik-Mac.zip; codesign -dv "FDC Technik.app/Contents/MacOS/FDC Technik" 2>&1 || true; lipo -info "FDC Technik.app/Contents/MacOS/FDC Technik"
+          "FDC Technik.app/Contents/MacOS/FDC Technik" --ticho & sleep 6
+          L="$(cat "$HOME/Library/Application Support/FDC Technik/okno.txt")"; curl -fsS "$L" | wc -c; ! curl -fsS "${L%%\?*}?t=zle"
