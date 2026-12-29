@@ -1,4 +1,5 @@
-import hashlib, json, os, stat, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent / "helpdesk")]
 import podpis as P, ajkadesk as A
@@ -41,6 +42,26 @@ class Skuska(unittest.TestCase):
     def test_vymeneny_subor(self):
         (self.d / self.msi).write_bytes(b"zle")
         with self.assertRaises(P.Zle): self.over()
+
+    def test_jeden_prikaz(self):
+        """Podpis aj odoslanie naraz, po chybe siete sa iba pošle znova, potom už nič."""
+        d = self.d / "FDC"; d.mkdir()
+        k, v = d / "ajkadesk-hlavny.key", d / "ajkadesk-hlavny.pem"
+        subprocess.run(["openssl", "genrsa", "-out", k, "3072"], check=True, capture_output=True)
+        subprocess.run(["openssl", "rsa", "-in", k, "-pubout", "-out", v], check=True, capture_output=True)
+        (d / "commit").write_text(C + "\n"); (self.d / "doklad.jsonl").write_text("")
+        (d / "posli.sh").write_text('echo "$1" >> "%s/volania"; [ -e "%s/siet" ]\n' % (d, d))
+        with mock.patch.multiple(P, D=d, SCHVALENY=d / "commit", VYDANE=d / "vydane", POSLANE=d / "poslane", BALIKY=d / "b", POSLI=d / "posli.sh",
+                                 najnovsia=lambda: self.v, oficialny_commit=lambda t: R, stiahni=lambda u, kam: shutil.copy(self.d / Path(kam).name, kam)), \
+             mock.patch.object(P.shutil, "which", lambda n: str(self.gh)), mock.patch.object(sys, "argv", ["podpis.py"]):
+            with self.assertRaises(P.Zle): P.main()
+            b = d / "b" / "AjkaDesk-1.5.5-1.ajkadesk"
+            obsah = b.read_bytes()
+            self.assertTrue(obsah.startswith(b"FDCAJKADESK1\n") and len(obsah) <= 20000)
+            (d / "siet").touch()
+            P.main(); P.main()
+            self.assertEqual((d / "volania").read_text().split(), [str(b)] * 2)
+            self.assertEqual(b.read_bytes(), obsah)
 
 
 if __name__ == "__main__":

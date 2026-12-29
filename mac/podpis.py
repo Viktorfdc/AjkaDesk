@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Overí nové vydanie AjkaDesku a podpíše ho. Beží na Macu, iba štandardný Python, openssl a gh.
-  python3 podpis.py                 overí najnovšie vydanie, opýta sa na heslo ku kľúču a vyrobí balík pre HelpDesk
+  python3 podpis.py                 overí najnovšie vydanie, opýta sa na heslo ku kľúču, vyrobí balík a pošle ho HelpDesku
+                                    (keď sa odoslanie nepodarí, ten istý príkaz ho zopakuje bez nového podpisu)
   python3 podpis.py --iba-over      iba overí
   python3 podpis.py --schval COMMIT schváli novú úpravu nášho kódu (iba keď sme ju spolu menili)
   python3 podpis.py --zalozny --zrus-hlavny   podpíše záložným kľúčom a hlavný zneplatní na všetkých počítačoch
@@ -15,6 +16,8 @@ ZDROJ = "https://github.com/%s/releases/download/" % REPO
 KONTEXT = b"AjkaDesk manifest v1\n"
 D = Path(os.environ.get("FDC_PODPIS", Path.home() / "FDC-podpis"))
 SCHVALENY, VYDANE = D / "ajkadesk-schvaleny-commit.txt", D / "ajkadesk-podpisane.json"
+POSLANE, BALIKY = D / "ajkadesk-poslane.txt", D / "ajkadesk-baliky"
+POSLI = D / "posli-ajkadesk.sh"          # má adresu nášho servera, preto je iba na Macu, nie vo verejnom úložisku
 
 
 class Zle(Exception):
@@ -104,13 +107,22 @@ def der_odtlacok(pem):
     return hashlib.sha256(base64.b64decode("".join(x for x in Path(pem).read_text().splitlines() if "-----" not in x))).hexdigest()
 
 
+def posli(v):
+    """Odovzdá podpísaný balík HelpDesku. Heslo k FDCS2 si vypýta ssh priamo v Termináli."""
+    if not POSLI.exists():
+        raise Zle("verzia %s je podpísaná, ale chýba %s" % (v, POSLI))
+    print("Posielam verziu %s HelpDesku. Teraz zadaj heslo k FDCS2, môže ho pýtať dvakrát." % v, flush=True)
+    if subprocess.run(["bash", str(POSLI), str(BALIKY / ("AjkaDesk-%s.ajkadesk" % v))]).returncode:
+        raise Zle("verzia %s je podpísaná, ale neodoslaná. Spusti ten istý príkaz znova, podpisovať už netreba." % v)
+    POSLANE.write_text(v + "\n")
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--iba-over", action="store_true")
     a.add_argument("--schval")
     a.add_argument("--zalozny", action="store_true")
     a.add_argument("--zrus-hlavny", action="store_true")
-    a.add_argument("--von", type=Path, default=Path.home() / "Downloads")
     a = a.parse_args()
     if a.schval:
         if not re.fullmatch(r"[0-9a-f]{40}", a.schval):
@@ -128,7 +140,11 @@ def main():
     v = najnovsia()
     hotove = json.loads(VYDANE.read_text()) if VYDANE.exists() else []
     if hotove and cislo(v) <= max(map(cislo, hotove)) and not a.iba_over:
-        print("✅ Nič nové, verzia %s je už podpísaná." % v)
+        v = max(hotove, key=cislo)
+        if POSLANE.exists() and POSLANE.read_text().strip() == v:
+            print("✅ Nič nové, verzia %s je už podpísaná a odoslaná." % v)
+        else:
+            posli(v)
         return
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
@@ -143,14 +159,15 @@ def main():
     m = manifest(p, [der_odtlacok(D / "ajkadesk-hlavny.pem")] if a.zrus_hlavny else ())
     print("Zadaj heslo ku kľúču (%s). Tým verziu %s schváliš." % (k, v), flush=True)
     s = podpis(m, D / ("ajkadesk-%s.key" % k), D / ("ajkadesk-%s.pem" % k))
-    von = a.von / ("AjkaDesk-%s.ajkadesk" % v)
-    von.write_bytes(b"FDCAJKADESK1\n" + base64.b64encode(s) + b"\n" + m)
+    BALIKY.mkdir(mode=0o700, exist_ok=True)
+    (BALIKY / ("AjkaDesk-%s.ajkadesk" % v)).write_bytes(b"FDCAJKADESK1\n" + base64.b64encode(s) + b"\n" + m)
     VYDANE.write_text(json.dumps(hotove + [v]))
-    print("✅ Podpísané:", von)
+    print("✅ Podpísané.")
+    posli(v)
 
 
 if __name__ == "__main__":
     try:
         main()
     except (Zle, OSError, KeyError, ValueError) as e:
-        sys.exit("⛔ Nepodpísané. %s" % e)
+        sys.exit("⛔ Nedokončené: %s" % e)

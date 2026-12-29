@@ -16,7 +16,7 @@ AjkaDesk je [RustDesk](https://github.com/rustdesk/rustdesk) s názvom, obrázko
 
 ## Ako vznikne nová verzia
 1. GitHub každý deň pozrie, či má RustDesk nové vydanie staršie ako 3 dni. Upraví ho, zostaví a na čistom Windowse vyskúša prechod, aktualizáciu aj návrat. Keď čokoľvek nesedí, vydanie nevznikne a počítače ostanú na poslednej dobrej verzii.
-2. Mac overí, že súbory vznikli zo schváleného commitu a z oficiálneho RustDesku. Človek zadá heslo ku kľúču.
+2. Mac overí, že súbory vznikli zo schváleného commitu a z oficiálneho RustDesku. Človek spustí jeden príkaz a zadá heslo ku kľúču a potom heslo k serveru, ktorým sa podpísaný balík odošle HelpDesku.
 3. HelpDesk pustí verziu postupne a napíše, keď je hotovo alebo sa niečo pokazí.
 
 ## Čo sa stane, keď niekto ovládne
