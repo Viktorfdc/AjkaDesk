@@ -53,6 +53,8 @@ type StavPristupu struct {
 	Stav     string            `json:"stav,omitempty"`
 	Heslo    bool              `json:"heslo,omitempty"` // jednorazové heslo môže byť nastavené
 	Zapina   bool              `json:"zapina,omitempty"`
+	// Posledné povolenie z Macu. Zmazaním súboru sa prístup iba vypne, číslo zároveň bráni návratu k staršiemu.
+	Povolenie *Povolenie `json:"povolenie,omitempty"`
 }
 
 type Udalost struct {
@@ -69,6 +71,7 @@ type Udalost struct {
 type OtazkaPristupu struct {
 	Nonce    string    `json:"nonce"`
 	Povoleny bool      `json:"povoleny"`
+	Cislo    int64     `json:"cislo"` // ktoré povolenie z Macu tu platí, 0 = žiadne
 	Heslo    string    `json:"heslo"` // ziadne, jednorazove, trvale
 	Pristup  string    `json:"pristup"`
 	Stav     string    `json:"stav"`
@@ -77,6 +80,10 @@ type OtazkaPristupu struct {
 }
 
 type OdpovedPristupu struct {
+	Povolenie *struct {
+		M string `json:"m"`
+		P string `json:"p"`
+	} `json:"povolenie"`
 	Povol  *bool `json:"povol"`
 	Nastav *struct {
 		Pristup string `json:"pristup"`
@@ -112,6 +119,8 @@ type Pristup struct {
 	sediKedy  time.Time
 	nahradeny func() bool
 	neznamy   []string // ID, ktoré HelpDesk ruší a tu nie sú
+	over      func(m, p string) (*Povolenie, error)
+	teraz     func() time.Time // hodiny na platnosť povolenia
 }
 
 type zive struct {
@@ -279,6 +288,13 @@ func (p *Pristup) dohliadni(t time.Time) {
 		return
 	}
 	p.sediKedy = t
+	if !p.smie() { // povolenie vypršalo alebo je v ňom zákaz
+		defer p.uvolni()
+		if p.prepni(false) {
+			p.zapis("povolenie z Macu už neplatí, prístup technikov je vypnutý")
+		}
+		return
+	}
 	p.zosulad()
 }
 
@@ -318,6 +334,9 @@ func (p *Pristup) skonci(f func(string) bool) {
 
 func (p *Pristup) otazka() OtazkaPristupu {
 	o := OtazkaPristupu{Nonce: nahodne(16), Povoleny: p.st.Povoleny, Heslo: "ziadne", Pristup: p.st.Pristup, Stav: p.st.Stav, Text: skrat(p.text, 300), Udalosti: []Udalost{}}
+	if p.st.Povolenie != nil {
+		o.Cislo = p.st.Povolenie.Cislo
+	}
 	if !p.st.Povoleny {
 		o.Heslo = "trvale"
 	} else if p.st.Heslo {
@@ -368,14 +387,49 @@ func (p *Pristup) Vykonaj(o OdpovedPristupu) (hned bool) {
 		p.ukonci()
 		hned = true
 	}
+	if v := o.Povolenie; v != nil {
+		if p.prijmi(v.M, v.P) {
+			hned, p.sediKedy = true, time.Time{}
+			if !p.smie() {
+				p.ukonci() // zákaz z Macu platí aj na bežiace spojenie
+			}
+		}
+	}
 	if o.Povol != nil && *o.Povol != p.st.Povoleny && !p.aktivny() {
-		hned = p.prepni(*o.Povol) || hned
+		if *o.Povol && !p.smie() {
+			p.text = "chýba platné povolenie podpísané na Macu"
+		} else {
+			hned = p.prepni(*o.Povol) || hned
+		}
 	}
 	if n := o.Nastav; n != nil && !zrus && n.Pristup != p.st.Pristup && pristupTvar.MatchString(n.Pristup) {
 		p.nastav(n.Pristup, n.Heslo, n.Suhlas, time.Duration(n.PlatiS)*time.Second)
 		hned = true
 	}
 	return hned
+}
+
+func (p *Pristup) smie() bool { return p.st.Povolenie.plati(p.teraz()) }
+
+// prijmi uloží novšie povolenie z Macu. Staršie sa ticho odmietne, aby ním HelpDesk nezrušil novší zákaz.
+func (p *Pristup) prijmi(m, pod string) bool {
+	v, err := p.over(m, pod)
+	if err != nil {
+		p.text = "povolenie prístupu: " + err.Error()
+		return false
+	}
+	if p.st.Povolenie != nil && v.Cislo <= p.st.Povolenie.Cislo {
+		return false
+	}
+	stare := p.st.Povolenie
+	p.st.Povolenie = v
+	if err := p.uloz(); err != nil {
+		p.st.Povolenie, p.text = stare, "povolenie sa nedá zapísať: "+err.Error()
+		return false
+	}
+	p.text = ""
+	p.zapis(fmt.Sprintf("nové povolenie prístupu z Macu, režim %d, platí do %s", v.Rezim, time.Unix(v.Do, 0).Format("2006-01-02")))
+	return true
 }
 
 func (p *Pristup) ukonci() {
@@ -411,7 +465,7 @@ func (p *Pristup) prepni(zapni bool) bool {
 			p.zapis(p.text)
 			return false
 		}
-		*p.st = StavPristupu{Port: p.st.Port}
+		*p.st = StavPristupu{Port: p.st.Port, Povolenie: p.st.Povolenie}
 		p.text = ""
 		p.uloz()
 		p.zapis("prístup technikov vypnutý, pôvodné nastavenia sú späť")
@@ -456,6 +510,9 @@ func (p *Pristup) nastav(id, heslo, suhlas string, plati time.Duration) {
 	case !p.st.Povoleny:
 		zle("prístup technikov tu nie je zapnutý")
 		return
+	case !p.smie():
+		zle("chýba platné povolenie podpísané na Macu")
+		return
 	case !hesloTvar.MatchString(heslo) || plati <= 0:
 		zle("zlé zadanie prístupu")
 		return
@@ -478,6 +535,9 @@ func (p *Pristup) nastav(id, heslo, suhlas string, plati time.Duration) {
 	if !p.zamkni() {
 		zle("práve prebieha aktualizácia, skús to o chvíľu")
 		return
+	}
+	if suhlas == "" && p.st.Povolenie.Rezim == rezimSOtazkou {
+		suhlas = "Technik FDC" // otázku určuje podpísané povolenie, HelpDesk ju vynechať nevie
 	}
 	if suhlas != "" {
 		if err := p.m.Spytaj(skrat(suhlas, 200)); err != nil {
@@ -771,5 +831,6 @@ func (p *Pristup) slucka(s interface {
 }
 
 func novyPristup(m Miesto, st *StavPristupu, uloz func() error, zapis func(string)) *Pristup {
-	return &Pristup{m: m, st: st, uloz: uloz, zapis: zapis, spojenia: map[string]*zive{}}
+	return &Pristup{m: m, st: st, uloz: uloz, zapis: zapis, spojenia: map[string]*zive{}, teraz: time.Now,
+		over: func(string, string) (*Povolenie, error) { return nil, errors.New("povolenie sa nedá overiť") }}
 }

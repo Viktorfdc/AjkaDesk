@@ -1,8 +1,14 @@
 package main
 
 import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -94,7 +100,7 @@ type skuska struct {
 
 func nova(t *testing.T) *skuska {
 	s := &skuska{t: t, m: &vymysleny{heslo: "trvale", trvale: "trvale", zlyha: map[string]int{}, t: time.Now()}}
-	s.start(StavPristupu{Port: 5000})
+	s.start(StavPristupu{Port: 5000, Povolenie: &Povolenie{Cislo: 1, Do: s.m.t.Unix() + 86400}})
 	return s
 }
 
@@ -114,6 +120,15 @@ func (s *skuska) start(d StavPristupu) {
 			s.t.Error("heslo v zázname")
 		}
 	})
+	s.teraz = s.m.Hodiny
+	// Vymyslené overenie: "ok|číslo|režim". Skutočný podpis skúša TestPovoleniePodpis.
+	s.over = func(m, _ string) (*Povolenie, error) {
+		v := &Povolenie{Do: s.m.t.Unix() + 86400}
+		if n, _ := fmt.Sscanf(m, "ok|%d|%d", &v.Cislo, &v.Rezim); n != 2 {
+			return nil, errors.New("podpis povolenia nie je platný")
+		}
+		return v, nil
+	}
 	s.Start()
 }
 
@@ -279,7 +294,7 @@ func TestVypadok(t *testing.T) {
 	s = nova(t)
 	s.m.zamok = false
 	s.m.heslo, s.m.zapnute = "", true
-	s.start(StavPristupu{Port: 5000, Zapina: true, Ulozene: map[string]string{"password": "trvale"}})
+	s.start(StavPristupu{Port: 5000, Povolenie: s.disk.Povolenie, Zapina: true, Ulozene: map[string]string{"password": "trvale"}})
 	if s.m.heslo != "trvale" || s.disk.Zapina {
 		t.Fatal("návrat po páde")
 	}
@@ -422,4 +437,109 @@ func TestSuhlasNaObrazovke(t *testing.T) {
 	s = nova(t)
 	s.odpoved(z)
 	s.je("nastavene", jh)
+}
+
+func TestBezPovolenia(t *testing.T) {
+	s := nova(t)
+	s.m.zamok = false
+	s.start(StavPristupu{Port: 5000})
+	// Ovládnutý HelpDesk pošle čokoľvek, bez podpisu z Macu sa nič nezapne.
+	for _, x := range []string{`{"povol":true}`, zadanie, `{"povolenie":{"m":"falosne","p":""},` + zadanie[1:]} {
+		s.odpoved(x)
+		if s.st.Povoleny || s.m.heslo != "trvale" || s.m.zapnute {
+			t.Fatal("zaplo sa bez povolenia", x)
+		}
+	}
+	if s.odpoved(`{"povol":true}`); s.otazka().Cislo != 0 || !strings.Contains(s.text, "povolenie") {
+		t.Fatal(s.text)
+	}
+	s.odpoved(`{"povolenie":{"m":"ok|5|0","p":""},"povol":true}`)
+	if !s.st.Povoleny || s.otazka().Cislo != 5 || s.disk.Povolenie == nil {
+		t.Fatal("s povolením sa má zapnúť")
+	}
+}
+
+func TestPovolenieOtazkuNevynecha(t *testing.T) {
+	s := nova(t)
+	s.odpoved(`{"povolenie":{"m":"ok|5|1","p":""},"povol":true}`)
+	s.m.zlyha["suhlas"] = 1
+	s.odpoved(zadanie) // HelpDesk o otázke mlčí, podpísané povolenie ju nariaďuje
+	s.je("chyba", "")
+	if s.m.otazka == "" {
+		t.Fatal("človek pri počítači sa nespýtal")
+	}
+	// Staršie povolenie bez otázky už neprejde.
+	s.odpoved(`{"povolenie":{"m":"ok|4|0","p":""}}`)
+	s.odpoved(`{"povolenie":{"m":"ok|5|0","p":""}}`)
+	if s.st.Povolenie.Rezim != rezimSOtazkou {
+		t.Fatal("návrat k staršiemu povoleniu")
+	}
+}
+
+func TestZakazAPlatnost(t *testing.T) {
+	s := nova(t)
+	s.odpoved(zadanie)
+	s.hlas("/api/audit/conn", prihlaseny)
+	s.po(time.Second)
+	s.je("pripojene", "")
+	s.odpoved(`{"povolenie":{"m":"ok|9|2","p":""}}`)
+	if s.st.Stav != "zrusene" || s.m.restarty != 1 {
+		t.Fatal("zákaz má ukončiť aj bežiace spojenie", s.st.Stav)
+	}
+	s.po(time.Second)
+	if s.st.Povoleny || s.m.heslo != "trvale" || s.m.zamok || s.disk.Povolenie == nil || s.disk.Povolenie.Cislo != 9 {
+		t.Fatal("po zákaze sa má prístup vypnúť a zákaz ostať zapísaný")
+	}
+	s.odpoved(`{"povolenie":{"m":"ok|8|0","p":""},"povol":true}`)
+	if s.st.Povoleny {
+		t.Fatal("staršie povolenie zrušilo zákaz")
+	}
+
+	s = nova(t)
+	s.odpoved(`{"povol":true}`)
+	s.po(25 * time.Hour) // platnosť skončila
+	if s.st.Povoleny || s.m.heslo != "trvale" || s.m.zamok {
+		t.Fatal("po uplynutí platnosti sa má prístup vypnúť")
+	}
+	s.odpoved(zadanie)
+	if s.st.Povoleny || s.m.heslo != "trvale" {
+		t.Fatal("uplynuté povolenie znova zaplo prístup")
+	}
+}
+
+func TestPovoleniePodpis(t *testing.T) {
+	k, v := paru(t)
+	cudzi, _ := paru(t)
+	id, iny := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
+	o := func(x string) string { return obalka.Sucet([]byte("pristup|" + x))[:32] }
+	urob := func(k *rsa.PrivateKey, hl string, m string) (string, string) {
+		h := sha256.Sum256([]byte(hl + m))
+		p, _ := rsa.SignPKCS1v15(rand.Reader, k, crypto.SHA256, h[:])
+		return base64.StdEncoding.EncodeToString([]byte(m)), base64.StdEncoding.EncodeToString(p)
+	}
+	dobre := `{"schema":1,"cislo":1000,"do":2000,"pocitace":{"` + o(id) + `":1}}`
+	kl := []Kluc{v}
+	m, p := urob(k, kontextPristup, dobre)
+	if x, err := overPovolenie(m, p, id, kl, nil); err != nil || *x != (Povolenie{1000, 2000, 1}) {
+		t.Fatal(x, err)
+	}
+	if _, err := overPovolenie(m, p, iny, kl, nil); err == nil {
+		t.Fatal("cudzí počítač prešiel")
+	}
+	if _, err := overPovolenie(m, p, id, kl, map[string]bool{v.Odtlacok: true}); err == nil {
+		t.Fatal("zrušený kľúč prešiel")
+	}
+	zle := map[string][2]string{}
+	pridaj := func(n string, k *rsa.PrivateKey, hl, t string) { a, b := urob(k, hl, t); zle[n] = [2]string{a, b} }
+	pridaj("cudzí kľúč", cudzi, kontextPristup, dobre)
+	pridaj("hlavička verzie", k, kontext, dobre) // podpis vydania sa nedá použiť ako povolenie
+	pridaj("dlhá platnosť", k, kontextPristup, strings.Replace(dobre, "2000", "99999999", 1))
+	pridaj("režim", k, kontextPristup, strings.Replace(dobre, ":1}}", ":3}}", 1))
+	pridaj("schéma", k, kontextPristup, strings.Replace(dobre, `"schema":1`, `"schema":2`, 1))
+	zle["bez podpisu"] = [2]string{m, ""}
+	for n, x := range zle {
+		if _, err := overPovolenie(x[0], x[1], id, kl, nil); err == nil {
+			t.Fatal(n, "prešiel")
+		}
+	}
 }
