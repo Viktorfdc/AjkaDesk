@@ -1,5 +1,7 @@
 # AjkaDesk: rozhranie pre DesktopInfo a HelpDesk
 
+Prístup technikov (`POST /ad?op=pristup`) je zvlášť, strážca ho bez `"povol": true` nezapne a nič nemení.
+
 Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslených údajoch. Prechod, aktualizácia a návrat prešli na dočasnom Windowse na GitHube. Na skutočnom počítači ani na FDCS2 zatiaľ nebežali. SHA-256 príde s prvým podpísaným vydaním.
 
 ## Čo kto robí
@@ -14,14 +16,17 @@ Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslen
 2. Do priečinka, kam píšu iba správcovia, zapíše `nastavenie.json` a po inštalácii ho zmaže:
    `{"helpdesk":"http://fdcs2.ddns.net:17462","id":"<ID počítača z HelpDesku, 32 hex>","kluc":"<hex>","server":"fdcs2.ddns.net"}`
    `kluc = hex(HMAC-SHA256(kľúč počítača ako 32 bajtov, "ajkadesk"))`. Pôvodný kľúč počítača strážca nedostane.
-3. Ako správca alebo SYSTEM spustí `AjkaDesk-strazca.exe --instaluj <cesta k nastavenie.json>`. Okno neukáže nič. Opakovanie nevadí, iba prepíše nastavenie.
+3. Ako správca alebo SYSTEM spustí `AjkaDesk-strazca.exe --instaluj <cesta k nastavenie.json>`. Okno neukáže nič. Opakovanie nevadí, iba prepíše nastavenie, prechod sa nezopakuje. Po každej výmene kľúča počítača ho treba zavolať s novým kľúčom, bežiaca služba si ho prevezme sama.
 
 | Príkaz | Návratový kód |
 |---|---|
-| `--instaluj SUBOR` | 0 = nainštalovaný, vypíše `ok`. 1 = chyba, text je na chybovom výstupe (nie je správca, zlé nastavenie, procesor ARM, starý Windows). 2 = chýba príkaz |
+| `--instaluj SUBOR` | 0 = nainštalovaný, vypíše `ok`. 1 = chyba, text je na chybovom výstupe (nie je správca, zlé nastavenie, procesor ARM, starý Windows). 2 = chýba príkaz. 3 = človek tu ručne vrátil RustDesk, nič sa nemení a netreba to skúšať znova |
 | `--beh` | 0 = v poriadku alebo odložené, 1 = chyba, podrobnosti v `zaznam.txt`. Spúšťa ho naplánovaná úloha |
 | `--stav` | 0 a jeden riadok JSON (`verzia`, `vysledok`, `text`), iba ako správca |
-| `--odinstaluj` | 0 = úloha zrušená, AjkaDesk ostáva |
+| `--odinstaluj` | 0 = úloha a služba prístupu zrušené, AjkaDesk ostáva |
+| `--navrat-rustdesk` | 0 = RustDesk znova beží, AjkaDesk je preč a strážca vypnutý. Ide to, kým je RustDesk iba odložený, teda 14 dní |
+| `--povol-znova` | 0 = ručný návrat už neplatí, strážca sa smie znova nainštalovať |
+| `--sluzba` | spúšťa Windows, služba „FDC AjkaDesk pristup“ |
 
 - Inštaluje sa do `C:\Program Files\FDC AjkaDesk`, čítať ho smie iba SYSTEM a správcovia. Úloha „FDC AjkaDesk strazca“ beží pod SYSTEM každú hodinu a 5 minút po štarte.
 - `--instaluj` sám AjkaDesk nenainštaluje. Urobí to prvý beh po tom, čo HelpDesk počítaču verziu pridelí. Dovtedy ostáva RustDesk.
@@ -37,7 +42,7 @@ Stav 29. 12. 2026: strážca aj časť pre HelpDesk sú vyskúšané na vymyslen
 ## HelpDesk
 Hotový modul je `helpdesk/ajkadesk.py` (iba štandardný Python). Pripojenie:
 
-- `a = AjkaDesk(DATA/"ajkadesk", [hlavny_pem, zalozny_pem], pocitace, posli)`; `pocitace()` vráti `[{"id","kod","nazov","kluc","server"}]` aktívnych počítačov, `posli(text, [(nápis, príkaz)])` pošle správu do FDC – HelpDesk.
+- `a = AjkaDesk(DATA/"ajkadesk", [hlavny_pem, zalozny_pem], pocitace, posli)`; `pocitace()` vráti `[{"id","kod","nazov","kluc","kluc_stary","server","zakaz"}]` aktívnych počítačov (server dostane AjkaDesk iba po `a.prikaz("server", KÓD)`, `zakaz` nikdy, `kluc_stary` platí, kým sa počítač neozve novým), `posli(text, [(nápis, príkaz)])` pošle správu do FDC – HelpDesk.
 - `POST /ad?op=plan`: `kod, telo, podpis = a.odpoved(X-Fdc-Kto, X-Fdc-Cas, X-Fdc-Podpis, telo)`, podpis vrátiť v hlavičke `X-Fdc-Podpis`.
 - `GET /ad/<sha256>`: súbor z `a.subor(sha)`, inak 404. Použiť rovnaké obmedzenie naraz stiahnutí ako pri `/s/`.
 - Nový podpísaný balík z Macu: `a.prijmi_vydanie(manifest, podpis)`, potom vo vlákne `a.stiahni()`. Balík má príponu `.ajkadesk` a príde do priečinka `nove`. Tvar: `FDCAJKADESK1\n` + podpis v base64 + `\n` + manifest.
@@ -65,7 +70,7 @@ Strážca pošle: `{"verzia","vysledok","text","rustdesk","strazca","zla","predo
 | `vratene`, `zlyhala` | verzia `zla` neprešla a počítač je na predošlom stave; po dvoch pokusoch ju už neskúša |
 | `navrat_zlyhal` | nepodarila sa ani výmena, ani návrat, treba sa pozrieť |
 | `vypnuta` | službu vypol používateľ, čaká sa na povolenie, počítač zatiaľ nedostane ani novú verziu |
-| `nebezi` | AjkaDesk nebeží a nejde spustiť |
+| `nebezi` | AjkaDesk nebeží a nejde spustiť. Druhýkrát za sebou sa strážca vráti na RustDesk, ak je ešte odložený |
 | `cudzi`, `caka` | RustDesk inej firmy; ešte nemá pridelenú verziu |
 
 `rustdesk`: `ziadny`, `nas`, `cudzi`, `vypnuty`.
