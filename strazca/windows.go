@@ -144,7 +144,7 @@ func (p *pocitac) Zastav(program string) error {
 
 // Spusti službu aj vtedy, keď ju niekto v okne programu zastavil. RustDesk ju vtedy celú zmaže a zapíše si stop-service.
 func (p *pocitac) Spusti(program string) error {
-	if err := zrusZastavenie(program); err != nil {
+	if err := p.zrusZastavenie(program); err != nil {
 		return err
 	}
 	if _, start, err := stavSluzby(program); nieJeSluzba(err) {
@@ -179,7 +179,8 @@ func (p *pocitac) Spusti(program string) error {
 	})
 }
 
-func zrusZastavenie(program string) error {
+// zrusZastavenie: program si nastavenia drží v pamäti, preto sa pred zmenou zastaví.
+func (p *pocitac) zrusZastavenie(program string) error {
 	c := filepath.Join(nastavenia(program), program+"2.toml")
 	b, err := os.ReadFile(c)
 	if errors.Is(err, os.ErrNotExist) {
@@ -189,6 +190,9 @@ func zrusZastavenie(program string) error {
 		return err
 	}
 	if t := bezZastavenia(string(b)); t != string(b) {
+		if err := p.Zastav(program); err != nil {
+			return err
+		}
 		return os.WriteFile(c, []byte(t), 0o600)
 	}
 	return nil
@@ -445,6 +449,10 @@ func (p *pocitac) PrenesNastavenia() error {
 func suborAjka() string { return filepath.Join(nastavenia("AjkaDesk"), "AjkaDesk.toml") }
 
 func (p *pocitac) PripravOverenie() error {
+	// Pred inštaláciou, lebo tá službu hneď spustí a voľbu by si načítala.
+	if err := p.zrusZastavenie("AjkaDesk"); err != nil {
+		return err
+	}
 	b, err := os.ReadFile(suborAjka())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
