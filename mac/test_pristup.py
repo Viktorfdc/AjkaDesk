@@ -12,11 +12,11 @@ class Skuska(unittest.TestCase):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.d = Path(t.name)
         subprocess.run(["openssl", "genrsa", "-out", self.d / "ajkadesk-hlavny.key", "3072"], check=True, capture_output=True)
         subprocess.run(["openssl", "rsa", "-in", self.d / "ajkadesk-hlavny.key", "-pubout", "-out", self.d / "ajkadesk-hlavny.pem"], check=True, capture_output=True)
-        (self.d / "posli.sh").write_text('cp "$1" "%s/prislo"; echo x >> "%s/volania"; [ -e "%s/siet" ]\n' % ((self.d,) * 3)); (self.d / "siet").touch()
+        (self.d / "posli.sh").write_text('cp "$1" "%s/prislo"; echo x >> "%s/volania"; [ -e "%s/siet" ]\n' % ((self.d,) * 3)); (self.d / "siet").touch(); (self.d / "icloud").mkdir()
 
     def beh(self, *odpovede, arg=()):
         o = iter(odpovede)
-        with mock.patch.multiple(P, D=self.d, BALIKY=self.d / "b", POSLI=self.d / "posli.sh"), mock.patch.object(sys, "argv", ["pristup.py", *arg]), mock.patch("builtins.input", lambda *_: next(o)):
+        with mock.patch.multiple(P, D=self.d, BALIKY=self.d / "b", POSLI=self.d / "posli.sh"), mock.patch.object(R, "ICLOUD", self.d / "icloud"), mock.patch.object(sys, "argv", ["pristup.py", *arg]), mock.patch("builtins.input", lambda *_: next(o)):
             R.main()
         b = (self.d / "prislo").read_bytes(); self.assertTrue(b.startswith(R.HLAVA) and len(b) < 20000)
         p, _, m = b[len(R.HLAVA):].partition(b"\n")
@@ -49,6 +49,14 @@ class Skuska(unittest.TestCase):
         (self.d / "siet").unlink()
         with self.assertRaises(P.Zle): self.beh("FDC-PRISTUP PC-001:%s:0" % A1, "ano")
         (self.d / "siet").touch(); a = (self.d / "prislo").read_bytes(); self.beh(arg=["--posli"]); self.assertEqual((self.d / "prislo").read_bytes(), a)
+
+    def test_dva_macy(self):
+        a = self.beh("FDC-PRISTUP PC-001:%s:1" % A1, "ano"); (self.d / "pristup-povolenia.json").unlink()      # druhý Mac, zoznam má iba z iCloudu
+        b = self.beh("FDC-PRISTUP PC-002:%s:0" % B1, "ano"); self.assertEqual(b["pocitace"], {R.odtlacok(A1): 1, R.odtlacok(B1): 0}); self.assertGreater(b["cislo"], a["cislo"])
+        (self.d / "pristup-povolenia.json").write_text('{"cislo": 5, "pocitace": {}}')                      # starý zoznam na prvom Macu nevyhrá
+        self.assertEqual(self.beh("", "ano")["pocitace"], b["pocitace"])
+        (self.d / "icloud/FDC/.pristup-povolenia.json.icloud").touch()
+        with self.assertRaises(P.Zle): self.beh("", "ano")
 
     def test_prijme_strazca(self):
         m = self.beh("FDC-PRISTUP PC-001:%s:1" % ("ab" * 16), "ano")

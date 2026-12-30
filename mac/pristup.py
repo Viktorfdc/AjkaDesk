@@ -7,14 +7,42 @@
   pridaj --zalozny                 podpíše záložným kľúčom
 
 Počítač zákazníka prijme pripojenie technika iba vtedy, keď je v tomto podpísanom zozname. HelpDesk ho iba prenáša."""
-import argparse, base64, hashlib, json, re, subprocess, sys, time
+import argparse, base64, hashlib, json, os, re, subprocess, sys, time
 from datetime import datetime
+from pathlib import Path
 import podpis as P
 
 HLAVA, KONTEXT = b"FDCPRISTUP1\n", b"AjkaDesk pristup v1\n"        # rovnako strazca/povolenie.go a HelpDesk
 PLATI = 365 * 86400
 SLOVOM = {0: "bez otázky", 1: "s otázkou na obrazovke klienta", 2: "ZAKÁZANÉ"}
 NAJVIAC = 200
+# Zoznam povolených počítačov majú všetky Macy spoločný cez iCloud Drive. Nie sú v ňom heslá ani kľúče.
+ICLOUD = Path(os.environ.get("FDC_ICLOUD", Path.home() / "Library/Mobile Documents/com~apple~CloudDocs"))
+
+
+def zoznamy():
+    return [P.D / "pristup-povolenia.json"] + ([ICLOUD / "FDC" / "pristup-povolenia.json"] if ICLOUD.is_dir() else [])
+
+
+def nacitaj_zoznam():
+    """Najnovší zo zoznamov na tomto Macu a v iCloude."""
+    o = {"cislo": 0, "pocitace": {}}
+    for f in zoznamy():
+        if (f.parent / (".%s.icloud" % f.name)).exists():
+            raise P.Zle("zoznam v iCloude ešte nie je stiahnutý, otvor vo Finderi iCloud Drive, priečinok FDC, a skús znova")
+        if f.exists():
+            u = json.loads(f.read_text(encoding="utf-8"))
+            if u["cislo"] > o["cislo"]:
+                o = u
+    return o
+
+
+def uloz_zoznam(u):
+    for f in zoznamy():
+        f.parent.mkdir(mode=0o700, exist_ok=True)
+        n = f.with_suffix(".nov")
+        n.write_text(json.dumps(u, ensure_ascii=False), encoding="utf-8")
+        n.replace(f)
 
 
 def odtlacok(id):
@@ -78,8 +106,9 @@ def main():
     a.add_argument("--posli", action="store_true")
     a.add_argument("--zalozny", action="store_true")
     a = a.parse_args()
-    U = P.D / "pristup-povolenia.json"
-    u = json.loads(U.read_text(encoding="utf-8")) if U.exists() else {"cislo": 0, "pocitace": {}}
+    u = nacitaj_zoznam()
+    if len(zoznamy()) < 2:
+        print("⚠️ iCloud Drive na tomto Macu nie je zapnutý. Zoznam povolených počítačov by sa na druhom Macu nezhodoval.")
     subor = lambda c: P.BALIKY / ("AjkaDesk-pristup-%d.ajkadesk" % c)
     if a.zoznam:
         for v in sorted(u["pocitace"].values(), key=lambda v: v["kod"]):
@@ -88,7 +117,7 @@ def main():
         return
     if a.posli:
         if not u["cislo"] or not subor(u["cislo"]).exists():
-            raise P.Zle("nie je čo poslať")
+            raise P.Zle("na tomto Macu nie je čo poslať")
         return posli(subor(u["cislo"]))
     if a.zakaz:
         nove = {i: dict(v, rezim=2) for i, v in u["pocitace"].items() if v["kod"] == a.zakaz.upper()}
@@ -117,9 +146,7 @@ def main():
     s = P.podpis(m, P.D / ("ajkadesk-%s.key" % k), P.D / ("ajkadesk-%s.pem" % k), KONTEXT)
     P.BALIKY.mkdir(mode=0o700, exist_ok=True)
     subor(c).write_bytes(HLAVA + base64.b64encode(s) + b"\n" + m)
-    n = U.with_suffix(".nov")
-    n.write_text(json.dumps({"cislo": c, "pocitace": vsetky}, ensure_ascii=False), encoding="utf-8")
-    n.replace(U)
+    uloz_zoznam({"cislo": c, "pocitace": vsetky})
     print("✅ Podpísané, platí rok.")
     posli(subor(c))
 
