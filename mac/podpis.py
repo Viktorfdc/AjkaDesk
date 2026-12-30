@@ -8,7 +8,7 @@
 
 Overuje sa: doklad GitHubu, že súbory vznikli na jeho počítačoch presne zo schváleného commitu, a že použitý RustDesk
 je oficiálne vydanie. Kto ovládne iba náš účet na GitHube, vie zmeniť kód alebo súbory, no tieto kontroly neprejde."""
-import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
+import argparse, base64, hashlib, json, os, re, shutil, ssl, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
 
 REPO = "Viktorfdc/AjkaDesk"
@@ -22,6 +22,11 @@ POSLI = D / "posli-ajkadesk.sh"          # má adresu nášho servera, preto je 
 
 class Zle(Exception):
     pass
+
+
+# Python z python.org nemá na Macu certifikáty, vtedy použi systémové. Overovanie ostáva zapnuté.
+if "SSL_CERT_FILE" not in os.environ and not os.path.exists(ssl.get_default_verify_paths().openssl_cafile) and os.path.exists("/etc/ssl/cert.pem"):
+    os.environ["SSL_CERT_FILE"] = "/etc/ssl/cert.pem"
 
 
 def spusti(*a, **k):
