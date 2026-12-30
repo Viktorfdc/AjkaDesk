@@ -134,7 +134,7 @@ def main():
         raise Zle("hlavný kľúč sa ruší iba záložným, pridaj --zalozny")
     if not SCHVALENY.exists():
         raise Zle("chýba schválený commit, najprv --schval")
-    gh = shutil.which("gh") or next((x for x in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh") if Path(x).exists()), None)
+    gh = shutil.which("gh") or next((x for x in (str(D / "nastroje/gh"), "/opt/homebrew/bin/gh", "/usr/local/bin/gh") if Path(x).exists()), None)
     if not gh:
         raise Zle("chýba program gh, nainštaluj ho z https://cli.github.com")
     v = najnovsia()
